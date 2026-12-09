@@ -1,0 +1,66 @@
+{
+  "kind": "compiled_prompt",
+  "schema_version": 1,
+  "shot_id": null,
+  "target": "gptimage_layer",
+  "template_id": "gptimage_layer.tmpl",
+  "model_id": "openai_gpt_image_2_6_sunburst",
+  "text": "Image 1: the birthday-yard picture-book style reference — use only for colored-pencil strokes, soft outlines, warm palette and paper grain.\nSubject: one small red sand pail with its open rolled rim and thin wire handle visible, wrapped with a single yellow-and-green striped ribbon tied in a bow on the front, seen in a three-quarter view from the front-left, whole subject in frame with margin.\nStyle: Flat 2D children's picture-book art drawn by hand in layered colored pencil on warm cream paper. Show dry pencil strokes with a softly visible grain and gently hatched color fills. Soft broken brown pencil outlines, simplified rounded forms and restrained tonal shading. Avoid rendered 3D volume, glossy highlights and photorealistic watercolor. Paper texture only inside the subject.\nOutput: an isolated subject on a fully transparent background. Keep soft pencil edges clean, with no white halo, no outline glow, no cast shadow, no backdrop, no floor, no frame.\nConstraints: exactly one subject; no text, letters or watermark.",
+  "refs": [
+    {
+      "n": 1,
+      "source": "prop:small_red_pail",
+      "role": "style",
+      "label": "the birthday-yard picture-book style reference",
+      "use_only_for": "colored-pencil strokes, soft outlines, warm palette and paper grain",
+      "path": "/Volumes/1TB/个人项目/paoma-dub/episodes/ben_birthday_ep01/refs/scene_25.jpg",
+      "sha256": "8e72d7be18b07adb44782ea831871607b59fcfbce080469d598585671e500ee1"
+    }
+  ],
+  "duration_s": null,
+  "compiler_version": "gflow-next-pc/0.1.0",
+  "template_digest": "d60cffc32121f4887378eb906188d61cc951a5a77ede0d210c32c9917e0caa5f",
+  "input_digest": "517e7715b497e2a568dc49047eead019c556249a0ec1b73542a7b61199eb3769",
+  "card_digests": {
+    "prop:small_red_pail": "315a6b77f89d8138aa84812a267f7484eb4e39618c920f5405f47266c11b6178",
+    "style": "c00418238d5a886d4bae5f2a84b9b040505a56ae36b8d485a7b5765b94f128b2"
+  },
+  "warnings": [],
+  "lint": {
+    "kind": "lint_report",
+    "schema_version": 1,
+    "rules_version": "r4-0.1",
+    "target": "gptimage_layer",
+    "score": 74,
+    "band": "rewrite",
+    "blocked": true,
+    "findings": [
+      {
+        "rule_id": "L32_shot_size_present",
+        "severity": "error",
+        "penalty": 8,
+        "message": "no shot size"
+      },
+      {
+        "rule_id": "L42_banned_keywords",
+        "severity": "warn",
+        "penalty": 3,
+        "message": "SD-era keywords ['photorealistic']"
+      },
+      {
+        "rule_id": "L44_style_conflict",
+        "severity": "error",
+        "penalty": 15,
+        "message": "'3D' contradicts a 2D style bible"
+      }
+    ],
+    "skipped": [
+      "L20_canonical_verbatim",
+      "L23_count_declared",
+      "L24_invariants_present",
+      "L25_size_anchor",
+      "L26_confusable_guard",
+      "L28_palette_key_clash"
+    ]
+  }
+}

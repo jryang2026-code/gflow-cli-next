@@ -1,0 +1,33 @@
+{
+  "provider": "codex_gptimage",
+  "path": "red_pail.png",
+  "size": [
+    1536,
+    1024
+  ],
+  "has_cutout": true,
+  "sha256": "9377ee8b36be335969c75560bfcefe89b88f7cef0c5d29c99a94180279d1fc00",
+  "elapsed_s": 75.39417374999903,
+  "recovered": false,
+  "thread_id": "01a25bdb-0a28-7a20-8a2e-59bc821ccd2c",
+  "exit_code": 0,
+  "timed_out": false,
+  "request_id": null,
+  "usage": null,
+  "composition": {
+    "path": "composite_1080p.png",
+    "size": [
+      1920,
+      1080
+    ],
+    "sha256": "e96246af19b31598583c5b932416b57e529dad89fbfe6b21c391f4c15defae61",
+    "background": "paoma-dub/episodes/ben_birthday_ep01/refs/scene_13.jpg",
+    "background_sha256": "d03913ff6be78b08b09cd46883b04b331f55b5f7419d86fa4bc70d6bb15f39c8",
+    "layer_placement": {
+      "x": 0.62,
+      "y": 0.8,
+      "scale": 0.12
+    },
+    "ground_shadow": true
+  }
+}
