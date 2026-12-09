@@ -1,0 +1,70 @@
+{
+  "id": "ben",
+  "revision": 3,
+  "draft": true,
+  "notes": [
+    "本 Ben：金黄色小挖掘机，四个轮子，一条挖臂，黄色安全帽，挡风玻璃上是笑脸。永远只有一条挖臂。"
+  ],
+  "flow_binding": {
+    "project_id": "65e4c83f-d4ab-432c-b2c5-c53ea5408199",
+    "entity_id": "79f681c1-8970-49be-b6b1-c40a86d53c5e",
+    "entity_kind": "character",
+    "media_ids": {
+      "c792b9b437ff2105be049897d335f3001ebd1c2d5d235aac61e8d9c37ac88b1a": "0a8655f2-7c0f-4036-868b-97b7db67adc3"
+    },
+    "last_synced_at": "2026-12-09T18:28:20.101817+00:00",
+    "state": "bound"
+  },
+  "name": "本（测试）",
+  "name_zh": "本",
+  "kind": "vehicle",
+  "canonical_descriptor": "Ben, a small golden-yellow excavator with exactly four wheels and exactly one digger arm. Careful and kind; he loves helping friends at the construction site.",
+  "short_descriptor": "Ben, the small golden-yellow excavator",
+  "count": 1,
+  "invariants": [
+    {
+      "feature": "wheels",
+      "phrase": "exactly four wheels",
+      "count": 4,
+      "inject_when": "always"
+    },
+    {
+      "feature": "arm",
+      "phrase": "exactly one digger arm",
+      "count": 1,
+      "inject_when": "always"
+    }
+  ],
+  "part_lexicon": {
+    "bucket": "digger scoop"
+  },
+  "palette": [
+    "golden",
+    "yellow"
+  ],
+  "expressions": {},
+  "must_not_change": [],
+  "corrections": [],
+  "refs": [
+    {
+      "path": "refs/char_ben_34.jpg",
+      "role": "identity",
+      "label": "Ben's character sheet",
+      "use_only_for": "Ben's design, colours and proportions; not its pose or background",
+      "view": "three_quarter",
+      "background": "plain",
+      "approved": true,
+      "sha256": "c792b9b437ff2105be049897d335f3001ebd1c2d5d235aac61e8d9c37ac88b1a"
+    },
+    {
+      "path": "refs/sheet_ben.jpg",
+      "role": "turnaround",
+      "label": "Ben's turnaround sheet",
+      "use_only_for": "Ben's design from other angles",
+      "background": "plain",
+      "approved": true,
+      "sha256": "0088f9da5d64103986040e615c7144f79f561cd19a2f611c17e3123e46efd7cb"
+    }
+  ],
+  "aliases": []
+}

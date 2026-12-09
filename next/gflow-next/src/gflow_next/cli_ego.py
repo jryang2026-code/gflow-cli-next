@@ -10,6 +10,13 @@ import click
 
 from .adapters.ego import SdkBridge
 from .adapters.ego.flow import ASPECTS, EgoFlowProject, FlowOperationError
+from .scheduler.lane import LanePaused, acquire_lane, looks_abnormal
+
+
+def lane_root_option(f):
+    return click.option("--root", type=click.Path(file_okay=False, path_type=Path), default=".",
+                        envvar="GFLOW_NEXT_ROOT", show_default=True,
+                        help="Directory that holds .gflow-next/ (the shared Flow lane).")(f)
 
 
 def emit(receipt: dict[str, Any]) -> None:
@@ -57,9 +64,13 @@ def finish_cmd() -> None:
 @click.option("--transparent", is_flag=True, help="Require PNG artwork with fully transparent pixels.")
 @click.option("--quote-only", is_flag=True, help="Prepare the composer and read the quote without submitting.")
 @click.option("--checkpoint", type=click.Path(dir_okay=False, path_type=Path))
+@click.option("--interval", "interval_s", type=float, default=60.0, show_default=True,
+              help="Minimum seconds between generation submits on the shared Flow lane.")
+@lane_root_option
 def nb3_cmd(
     project: str, prompt_file: Path, out: Path, aspect: str, resolution: str, character: tuple[str, ...],
-    refs: tuple[Path, ...], transparent: bool, quote_only: bool, checkpoint: Path | None,
+    refs: tuple[Path, ...], transparent: bool, quote_only: bool, checkpoint: Path | None, interval_s: float,
+    root: Path,
 ) -> None:
     """Generate one image only when Flow explicitly quotes zero credits."""
     characters = []
@@ -68,11 +79,25 @@ def nb3_cmd(
         if not name.strip():
             raise click.BadParameter("Use ID=NAME.", param_hint="--character")
         characters.append({"id": key, "name": name})
+    prompt = prompt_file.read_text(encoding="utf-8").strip()
+
+    def generate() -> dict[str, Any]:
+        return EgoFlowProject().nb3_generate(
+            project, prompt, out, aspect=aspect, resolution=resolution, character_refs=characters,
+            image_refs=refs, transparent=transparent, quote_only=quote_only, checkpoint=checkpoint,
+        )
+
     try:
-        emit(EgoFlowProject().nb3_generate(
-            project, prompt_file.read_text(encoding="utf-8").strip(), out, aspect=aspect,
-            resolution=resolution, character_refs=characters, image_refs=refs, transparent=transparent,
-            quote_only=quote_only, checkpoint=checkpoint,
-        ))
+        if quote_only:
+            receipt = generate()
+        else:
+            # Every submit shares the account's lane: pause check, spacing, and the abnormal-activity backoff.
+            lane = acquire_lane(root, interval_s=interval_s)
+            with lane.submit(f"ego-nb3:{out.name}"):
+                receipt = generate()
+                lane.report(looks_abnormal(receipt))
+    except LanePaused as exc:
+        raise click.ClickException(f"{exc}; run `gflow-next resume --unpause` after checking the account.") from exc
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise click.ClickException(str(exc)) from exc
+    emit(receipt)

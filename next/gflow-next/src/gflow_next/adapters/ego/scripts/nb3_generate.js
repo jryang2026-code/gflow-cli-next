@@ -91,15 +91,16 @@ async function loadGate(file, projectId) {
   return { ledger, state };
 }
 
-function guardSubmission(state, now) {
-  if (state.count >= 12 || state.activity_count >= 2) {
-    throw new FlowError("submission_limit", "The local Flow submission limit has been reached.");
-  }
-  if (now - state.last_at < 60000 || now - state.activity_at < 300000) {
-    throw new FlowError("cooldown", "The Flow submission cooldown is active.");
-  }
+// Pacing belongs to the caller (scheduler FlowLane); limits apply only when the caller passes them.
+function guardSubmission(state, now, limits = {}) {
   if (state.pending) {
     throw new FlowError("pending_submission", "A previous Flow submission requires reconciliation.");
+  }
+  if (limits.max_submissions != null && state.count >= limits.max_submissions) {
+    throw new FlowError("submission_limit", "The caller's Flow submission limit has been reached.");
+  }
+  if (limits.min_interval_s != null && now - state.last_at < limits.min_interval_s * 1000) {
+    throw new FlowError("cooldown", "The caller's Flow submission interval has not elapsed.");
   }
 }
 
@@ -149,9 +150,19 @@ async function findResult(page, projectId, before, timings) {
   throw new FlowError("result_timeout", "A unique new Flow image could not be verified.");
 }
 
+// The menu item renders as "1K\n原始大小 (1K)"; upscaled sizes say "已高清重塑"/"Upscaled".
+function originalOptionPattern(resolution) {
+  return new RegExp(`(?:^|\\s)${resolution}\\s+(?:原始大小|Original size)`, "i");
+}
+
 async function downloadOriginal(page, output, resolution) {
+  const menu = '[role="menuitem"]';
+  const pattern = originalOptionPattern(resolution);
   await click(page, DOWNLOAD, "Open image download options");
-  const original = await select(page, '[role="menuitem"]', new RegExp(`${resolution}.*(原始大小|Original size)`, "is"));
+  await page.waitForFunction(({ menu, source, flags }) => [...document.querySelectorAll(menu)]
+    .some(e => e.checkVisibility() && new RegExp(source, flags).test(e.innerText ?? "")),
+  { menu, source: pattern.source, flags: pattern.flags }, { timeout: 8000 });
+  const original = await select(page, menu, pattern);
   const pending = page.waitForEvent("download", { timeout: 40000 });
   pending.catch(() => {});
   await click(page, original, "Download original generated image");
@@ -162,7 +173,8 @@ async function downloadOriginal(page, output, resolution) {
 async function operation({ params, page, timings, fields }) {
   const { project_id: projectId, aspect, resolution, prompt, characters, images, checkpoint, gate } = params;
   const { ledger, state } = await loadGate(gate, projectId);
-  if (!params.quote_only) guardSubmission(state, Date.now());
+  const limits = { max_submissions: params.max_submissions, min_interval_s: params.min_interval_s };
+  if (!params.quote_only) guardSubmission(state, Date.now(), limits);
   await measure(timings, "project_ready", async () => {
     for (const ref of characters) {
       await ready(page, projectId, `/character/${ref.id}`, PERSONALITY);
@@ -196,7 +208,7 @@ async function operation({ params, page, timings, fields }) {
   await assertProject(page, projectId);
   if (params.quote_only) return {};
   await wait(page, SUBMIT);
-  guardSubmission(state, Date.now());
+  guardSubmission(state, Date.now(), limits);
   const phase = { project_id: projectId, phase: "sending", credits: 0 };
   await writeJson(checkpoint, phase);
   ledger[projectId] = state;

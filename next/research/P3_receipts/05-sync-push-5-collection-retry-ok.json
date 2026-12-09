@@ -1,0 +1,78 @@
+{
+ "result": {
+  "project_id": "65e4c83f-d4ab-432c-b2c5-c53ea5408199",
+  "entries": [
+   {
+    "key": "character:ben",
+    "action": "skip",
+    "reason": "unchanged",
+    "entity_id": "79f681c1-8970-49be-b6b1-c40a86d53c5e",
+    "local_digest": "072c71e9762d0e14eb36a110da83df276cfa843d3af2a202fc8d50f40ef9e143",
+    "remote": {
+     "id": "79f681c1-8970-49be-b6b1-c40a86d53c5e",
+     "name": "本（测试）",
+     "description": "Ben, a small golden-yellow excavator with exactly four wheels, exactly one digger arm, yellow hard hat and smiling face on windshield",
+     "voice": ""
+    }
+   },
+   {
+    "key": "set:goodnight",
+    "action": "push",
+    "reason": "retry_pending_write",
+    "entity_id": "6c335b07-e54d-4a69-bd40-ccd3e1e735b6",
+    "local_digest": "4b6ee58f5b2c06fe0e2da0eabb5ef5c6feea4d22eec5f22b78dc85228de7eb79",
+    "remote": {
+     "id": "6c335b07-e54d-4a69-bd40-ccd3e1e735b6",
+     "name": "晚安工地（测试）",
+     "media_ids": [
+      "13a472ad-dff6-4d42-ae50-7fdf3fa7d8d9"
+     ]
+    }
+   }
+  ],
+  "applied": [
+   "set:goodnight"
+  ]
+ },
+ "log": [
+  {
+   "op": "project_snapshot",
+   "wall_s": 27.897,
+   "timings_s": {
+    "project_ready": 0.012,
+    "scan": 0.624,
+    "entities": 15.271,
+    "collections": 8.154,
+    "style_memories": 3.701
+   }
+  },
+  {
+   "op": "ensure_media",
+   "file": "scene_15.jpg",
+   "cache_hit": true,
+   "media_id": "13a472ad-dff6-4d42-ae50-7fdf3fa7d8d9",
+   "wall_s": 0.001,
+   "timings_s": {
+    "upload": 0.0
+   }
+  },
+  {
+   "op": "collection",
+   "entity_id": "6c335b07-e54d-4a69-bd40-ccd3e1e735b6",
+   "entity": {
+    "id": "6c335b07-e54d-4a69-bd40-ccd3e1e735b6",
+    "name": "晚安工地（测试）",
+    "media_ids": [
+     "13a472ad-dff6-4d42-ae50-7fdf3fa7d8d9"
+    ]
+   },
+   "wall_s": 7.451,
+   "timings_s": {
+    "project_ready": 3.084,
+    "attach": 0,
+    "readback": 2.125
+   }
+  }
+ ],
+ "wall_s": 35.363
+}

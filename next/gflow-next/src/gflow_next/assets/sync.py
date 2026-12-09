@@ -94,7 +94,11 @@ def plan_sync(
         remote = _remote_fields(remote_kind, observed) if observed and not observed.get("partial") else None
         partial = bool(snapshot.get("partial", {}).get(remote_kind))
         if base.get("phase") == "pending":
-            action, reason = "conflict", "previous_write_requires_readback"
+            # An interrupted upsert that already knows its entity is safe to repeat on that entity.
+            if base.get("entity_id") and remote is not None:
+                action, reason = "push", "retry_pending_write"
+            else:
+                action, reason = "conflict", "previous_write_requires_readback"
         elif binding and binding.project_id not in {None, project_id}:
             action, reason = "conflict", "card_bound_to_another_project"
         elif entity_id is None:
@@ -250,7 +254,14 @@ def _apply(
             change, media = _change(port, project_id, library, item, card, kind, card_id, base, enabled)
             baseline[item.key] = {**base, "phase": "pending"}
             atomic_write_json(path, baseline)
-            receipt = port.apply_entity(project_id, change)
+            try:
+                receipt = port.apply_entity(project_id, change)
+            except Exception as exc:
+                # Adapters attach the structured receipt; keep an entity that was created before the failure.
+                if created := (getattr(exc, "receipt", None) or {}).get("entity_id"):
+                    baseline[item.key] = {**baseline[item.key], "entity_id": created}
+                    atomic_write_json(path, baseline)
+                raise
             entity_id = receipt["entity_id"]
             remote = _remote_fields(ENTITY_KIND[kind], receipt["entity"])
         else:

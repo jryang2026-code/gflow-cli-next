@@ -1,0 +1,22 @@
+{
+  "project_id": "65e4c83f-d4ab-432c-b2c5-c53ea5408199",
+  "entries": [
+    {
+      "key": "character:ben",
+      "action": "conflict",
+      "reason": "unbound_name_already_exists",
+      "entity_id": null,
+      "local_digest": "072c71e9762d0e14eb36a110da83df276cfa843d3af2a202fc8d50f40ef9e143",
+      "remote": null
+    },
+    {
+      "key": "set:goodnight",
+      "action": "push",
+      "reason": "local_only",
+      "entity_id": null,
+      "local_digest": "4b6ee58f5b2c06fe0e2da0eabb5ef5c6feea4d22eec5f22b78dc85228de7eb79",
+      "remote": null
+    }
+  ],
+  "applied": []
+}

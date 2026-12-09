@@ -104,3 +104,43 @@ def test_missing_remote_never_recreates_or_deletes(tmp_path):
     assert not plan["applied"]
     port.snapshot_value["partial"] = {"character": True}
     assert synchronize(port, tmp_path, PROJECT, "plan")["entries"][0]["reason"] == "remote_unobserved"
+
+
+def test_failed_write_keeps_created_entity_and_retries_it(tmp_path):
+    make_library(tmp_path)
+    port = FakeProject()
+
+    class Failure(RuntimeError):
+        def __init__(self, receipt):
+            super().__init__("readback")
+            self.receipt = receipt
+
+    original = port.apply_entity
+    calls = []
+
+    def flaky(project_id, change):
+        calls.append(change["entity_id"])
+        if len(calls) == 1:
+            port.snapshot_value["characters"].append(
+                {"id": "id-character", "name": change["name"], "description": "", "voice": None})
+            raise Failure({"status": "error", "code": "character_readback", "entity_id": "id-character"})
+        return original(project_id, change)
+
+    port.apply_entity = flaky
+    try:
+        synchronize(port, tmp_path, PROJECT, "push")
+    except Failure:
+        pass
+    state = read_json(state_path(tmp_path, PROJECT))
+    assert state["character:ben"] == {"phase": "pending", "entity_id": "id-character"}
+    entry = synchronize(port, tmp_path, PROJECT, "plan")["entries"][0]
+    assert (entry["action"], entry["reason"], entry["entity_id"]) == ("push", "retry_pending_write", "id-character")
+    assert "character:ben" in synchronize(port, tmp_path, PROJECT, "push")["applied"]
+    assert calls[:2] == [None, "id-character"]  # the style memory follows as a new entity
+    assert CardLibrary.load(tmp_path).characters["ben"].flow_binding.entity_id == "id-character"
+    port.snapshot_value["characters"].clear()
+    state = read_json(state_path(tmp_path, PROJECT))
+    state["character:ben"] = {"phase": "pending"}
+    from gflow_next.jsonio import atomic_write_json
+    atomic_write_json(state_path(tmp_path, PROJECT), state)
+    assert synchronize(port, tmp_path, PROJECT, "plan")["entries"][0]["reason"] == "previous_write_requires_readback"

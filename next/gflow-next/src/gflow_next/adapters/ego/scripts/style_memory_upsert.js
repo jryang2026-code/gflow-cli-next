@@ -1,4 +1,4 @@
-const AGENT = 'button[aria-label="Flow 智能体"], button[aria-label="Flow Agent"]';
+const ADD_MEMORY = "flow-memory-section > button.add-new-button";
 
 async function operation({ params, page, timings, fields }) {
   const { project_id: projectId, change } = params;
@@ -6,69 +6,101 @@ async function operation({ params, page, timings, fields }) {
   const names = [];
   for (const id of change.media_ids) names.push(await mediaTitle(page, projectId, id));
   await ready(page, projectId);
-  await wait(page, AGENT);
-  const classic = await page.evaluate(selector => document.querySelector(selector)?.innerText.includes("spark_off"), AGENT);
-  if (classic) await click(page, AGENT, "Enter Flow agent mode");
+  await startRpcCapture(page);
   try {
-    return await saveMemory(page, change, names, fields, timings);
-  } finally {
-    if (classic) {
-      const back = await select(page, "button", /^(返回|Back)$/i).catch(() => null);
-      if (back) await click(page, back, "Close Flow agent settings");
-      await click(page, AGENT, "Restore previous composer mode");
+    const cards = await measure(timings, "open_settings", async () => {
+      await openAgentSettings(page);
+      return readMemories(page);
+    });
+    if (!cards) throw new FlowError("memory_ids", "Flow did not return the project memory list.");
+    await editMemory(page, change, names, cards, timings);
+    // Re-entering agent mode makes Flow send the stored memory list again: that is the readback.
+    const after = await measure(timings, "readback", async () => {
+      await leaveAgentMode(page);
+      await openAgentSettings(page);
+      const rows = await readMemories(page);
+      const matches = (rows ?? []).filter(card => change.entity_id ? card.id === change.entity_id : card.name === change.name);
+      return matches.length === 1 ? matches[0] : null;
+    });
+    if (!after?.id || after.name !== change.name || after.description !== (change.description ?? "") ||
+        after.enabled !== Boolean(change.enabled)) {
+      throw new FlowError("memory_readback", "Flow did not confirm the requested memory fields.");
     }
+    fields.entity_id = after.id;
+    const { id, name, description, enabled } = after;
+    return { entity_id: id, entity: { id, name, description, enabled, media_ids: change.media_ids } };
+  } finally {
+    await stopRpcCapture(page);
+    await leaveAgentMode(page);
   }
 }
 
-async function saveMemory(page, change, names, fields, timings) {
-  const settings = await select(page, "button", /^(智能体设置|Agent settings)$/i);
-  await click(page, settings, "Open project agent settings");
-  const cardSelector = "flow-instruction-card-editor";
-  let cards = await memoryCards(page, cardSelector);
-  let current = cards.find(card => card.id === change.entity_id);
-  if (!change.entity_id) {
+async function editMemory(page, change, names, cards, timings) {
+  let current;
+  if (change.entity_id) {
+    current = cards.find(card => card.id === change.entity_id);
+    if (!current) throw new FlowError("memory_missing", "The bound Flow memory is not present.");
+  } else {
     if (cards.some(card => card.name === change.name)) {
       throw new FlowError("memory_conflict", "An unbound Flow memory already has this title.");
     }
-    await choose(page, "button", /(?:^|\n)(新增|Add new)$/i, "Create project style memory");
-    await page.waitForFunction(({ selector, count }) => document.querySelectorAll(selector).length > count,
-      { selector: cardSelector, count: cards.length }, { timeout: 6000 });
-    cards = await memoryCards(page, cardSelector);
-    current = cards.at(-1);
-  }
-  if (!current) throw new FlowError("memory_missing", "The requested Flow memory is not visible.");
-  const root = `css=${cardSelector} >> nth=${current.index}`;
-  fields.entity_id = current.id;
-  const selectorAt = (suffix) => `css=${cardSelector}:nth-of-type(${current.index + 1}) ${suffix}`;
-  const toggle = selectorAt('[role="switch"]');
-  if (current.enabled && !change.enabled) await click(page, toggle, "Disable style memory by default");
-  const title = selectorAt("input");
-  const description = selectorAt("textarea");
-  if (current.name !== change.name) await replaceText(page, title, change.name, "Tab");
-  if (current.description !== change.description) await replaceText(page, description, change.description ?? "", "Tab");
-  await measure(timings, "attach", async () => {
-    for (const name of names) {
-      const add = await select(page, `${cardSelector}:nth-of-type(${current.index + 1}) button`,
-        /(?:^|\n)(添加参考|Add reference)$/i);
-      await click(page, add, "Open style memory references");
-      await mediaPickerChoose(page, name);
+    const isBlank = card => !card.name && !card.description;
+    // "Add new" stores an empty memory at once; an earlier interrupted create leaves exactly such a card.
+    let blanks = cards.filter(isBlank);
+    if (!blanks.length) {
+      await rpcPayloads(page, "Kcr7Ub");
+      await click(page, ADD_MEMORY, "Create project style memory");
+      await awaitRpc(page, "Kcr7Ub");
+      await page.waitForTimeout(800);
+      blanks = (await memoryCards(page)).filter(isBlank);
     }
-  });
-  if (!current.enabled && change.enabled) await click(page, toggle, "Enable project style memory");
-  const after = (await memoryCards(page, cardSelector))[current.index];
-  if (!after || after.name !== change.name || after.description !== change.description ||
-      after.enabled !== Boolean(change.enabled)) {
-    throw new FlowError("memory_readback", "Flow did not retain the requested memory fields.");
+    if (blanks.length !== 1) throw new FlowError("memory_missing", "Could not identify the new Flow memory card.");
+    current = blanks[0];
   }
-  return { entity_id: after.id, entity: { ...after, media_ids: change.media_ids } };
-}
-
-async function memoryCards(page, selector) {
-  return page.evaluate(selector => [...document.querySelectorAll(selector)].map((card, index) => ({
-    id: card.getAttribute("data-id") ?? null,
-    index,
-    name: card.querySelector("input")?.value ?? "",
-    description: card.querySelector("textarea")?.value ?? "",
-    enabled: card.querySelector('[role="switch"]')?.getAttribute("aria-checked") === "true",
-  })), selector);
+  // Saving re-renders the list, so the target is pinned to its element and re-found by title if replaced.
+  const pin = (index) => page.evaluate(({ selector, index }) => document.querySelectorAll(selector)
+    .forEach((card, position) => card.toggleAttribute("data-gflow-target", position === index)),
+  { selector: MEMORY_CARD, index });
+  await pin(current.index);
+  const at = (suffix) => `${MEMORY_CARD}[data-gflow-target] ${suffix}`;
+  const expectTitle = async (title) => {
+    for (let round = 0; round < 12; round++) {
+      if (round) await page.waitForTimeout(300);
+      const seen = await page.evaluate(selector => document.querySelector(selector)?.value ?? null, at("input.card-title"));
+      if (seen === title) return;
+      // A refresh may rebuild or reuse the card elements; follow the card by its (unique) title.
+      const same = title ? (await memoryCards(page)).filter(card => card.name === title) : [];
+      if (same.length === 1) await pin(same[0].index);
+    }
+    throw new FlowError("memory_target_lost", "The Flow memory card being edited changed.");
+  };
+  const toggle = at('button[role="switch"]');
+  // Each field is written by its own Kcr7Ub call; wait for it so the next edit cannot race a refresh.
+  const save = async (action) => {
+    await rpcPayloads(page, "Kcr7Ub");
+    await action();
+    await awaitRpc(page, "Kcr7Ub");
+  };
+  await measure(timings, "attach", async () => {
+    await expectTitle(current.name);
+    if (current.enabled && !change.enabled) await save(() => click(page, toggle, "Disable style memory by default"));
+    if (current.name !== change.name) await save(() => replaceText(page, at("input.card-title"), change.name, "Tab"));
+    await expectTitle(change.name);
+    if (current.description !== (change.description ?? "")) {
+      const expand = at('button.card-footer[aria-expanded="false"]');
+      if (await page.evaluate(selector => Boolean(document.querySelector(selector)), expand)) {
+        await click(page, expand, "Expand memory description");
+      }
+      await wait(page, at("textarea.card-description"));
+      await expectTitle(change.name);
+      await save(() => replaceText(page, at("textarea.card-description"), change.description ?? "", "Tab"));
+    }
+    for (const name of names) {
+      await expectTitle(change.name);
+      await click(page, at("button.add-reference-button"), "Open style memory references");
+      await save(() => mediaPickerChoose(page, name));
+    }
+    await expectTitle(change.name);
+    if (!current.enabled && change.enabled) await save(() => click(page, toggle, "Enable project style memory"));
+  });
 }

@@ -112,6 +112,36 @@ class EgoFlowProject:
         quote_only: bool = False,
         checkpoint: Path | None = None,
         quote_screenshot: Path | None = None,
+        max_submissions: int | None = None,
+        min_interval_s: float | None = None,
+    ) -> dict[str, Any]:
+        """Submit at most one zero-credit image. Pacing is the caller's (FlowLane); the optional limits are
+        an extra local guard. The receipt always carries `phase`, `credits` and `media_id`."""
+        receipt = self._nb3_generate(
+            project_id, prompt, output, aspect=aspect, resolution=resolution, character_refs=character_refs,
+            image_refs=image_refs, transparent=transparent, quote_only=quote_only, checkpoint=checkpoint,
+            quote_screenshot=quote_screenshot, max_submissions=max_submissions, min_interval_s=min_interval_s,
+        )
+        receipt.setdefault("credits", None)
+        receipt.setdefault("media_id", None)
+        return receipt
+
+    def _nb3_generate(
+        self,
+        project_id: str,
+        prompt: str,
+        output: Path,
+        *,
+        aspect: str,
+        resolution: str,
+        character_refs: Sequence[Mapping[str, str]],
+        image_refs: Sequence[Path],
+        transparent: bool,
+        quote_only: bool,
+        checkpoint: Path | None,
+        quote_screenshot: Path | None,
+        max_submissions: int | None,
+        min_interval_s: float | None,
     ) -> dict[str, Any]:
         project_id = _id(project_id, "project_id")
         if not prompt.strip() or aspect not in ASPECTS or resolution not in {"1K", "2K"}:
@@ -140,6 +170,7 @@ class EgoFlowProject:
                     {"id": upload["media_id"], "name": upload["name"]} for upload in uploads
                 ], output=str(output), quote_only=quote_only, checkpoint=str(checkpoint), gate=str(gate),
                 quote_screenshot=str(quote_screenshot.resolve()) if quote_screenshot else None,
+                max_submissions=max_submissions, min_interval_s=min_interval_s,
             )
             receipt["timings_s"] = {
                 **receipt.get("timings_s", {}),

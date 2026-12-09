@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 from collections.abc import Iterator, Mapping
@@ -39,8 +40,22 @@ def default_state_dir() -> Path:
     return Path.home() / ".cache" / "gflow-next" / "ego"
 
 
+#: Flow's risk-control notice, in either UI language.
+ABNORMAL_ACTIVITY = re.compile(r"异常活动|unusual activity", re.IGNORECASE)
+
+
 def failure(code: str, message: str) -> dict[str, Any]:
     return {"status": "error", "code": code, "message": message, "timings_s": {}}
+
+
+def flag_activity(receipt: dict[str, Any], *texts: str | None) -> dict[str, Any]:
+    """Mark a receipt whose process output or fields mention Flow's unusual-activity notice."""
+    fields = [receipt.get(key) for key in ("code", "message", "detail")]
+    if receipt.get("code") == "unusual_activity" or any(
+        isinstance(text, str) and ABNORMAL_ACTIVITY.search(text) for text in (*texts, *fields)
+    ):
+        receipt["abnormal_activity"] = True
+    return receipt
 
 
 class SdkBridge:
@@ -82,19 +97,26 @@ class SdkBridge:
             )
         except FileNotFoundError:
             return failure("ego_missing", "Install Ego Lite and make ego-browser available on PATH.")
-        except subprocess.TimeoutExpired:
-            return failure("ego_timeout", "The Ego SDK round timed out.")
+        except subprocess.TimeoutExpired as exc:
+            return flag_activity(failure("ego_timeout", "The Ego SDK round timed out."),
+                                 _text(exc.stdout), _text(exc.stderr))
+        texts = (result.stdout, result.stderr)
         if result.returncode:
-            return failure("ego_process", f"The Ego SDK process exited with code {result.returncode}.")
+            return flag_activity(failure("ego_process", f"The Ego SDK process exited with code {result.returncode}."),
+                                 *texts)
         try:
             # Ego 2.2.1 on macOS forwards embedded Node stdout to the
             # launcher stderr when nodejs reads a piped script.
             output = json.loads(result.stdout or result.stderr)
         except ValueError:
-            return failure("ego_protocol", "The Ego SDK did not emit one JSON receipt.")
+            return flag_activity(failure("ego_protocol", "The Ego SDK did not emit one JSON receipt."), *texts)
         if not isinstance(output, dict) or output.get("status") not in {"ok", "error", "needs_user"}:
-            return failure("ego_protocol", "The Ego SDK emitted an invalid receipt.")
-        return output
+            return flag_activity(failure("ego_protocol", "The Ego SDK emitted an invalid receipt."), *texts)
+        return flag_activity(output, *texts)
 
     def page_state(self, space_id: str, page_label: str) -> dict[str, Any]:
         return self.run("page_state", {"space_id": space_id, "page_label": page_label}, timeout_s=20)
+
+
+def _text(value: str | bytes | None) -> str | None:
+    return value.decode("utf-8", "replace") if isinstance(value, bytes) else value

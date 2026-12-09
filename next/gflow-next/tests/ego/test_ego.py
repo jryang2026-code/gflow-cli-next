@@ -191,13 +191,85 @@ def test_cost_and_cooldown_guards_run_offline():
       requireTrue(quoteAmount("0 published videos") === null);
       const state = { count: 2, last_at: 1000, activity_at: 0, activity_count: 0 };
       class FlowError extends Error {}
-      function blocked(state, now) {
-        try { guardSubmission(state, now); return false; } catch { return true; }
+      function blocked(state, now, limits) {
+        try { guardSubmission(state, now, limits); return false; } catch { return true; }
       }
-      requireTrue(blocked(state, 60000));
-      requireTrue(!blocked(state, 310000));
-      requireTrue(blocked({...state, activity_at: 20000}, 310000));
-      requireTrue(blocked({...state, activity_count: 2}, 999999));
+      // Pacing is the caller's: without limits only an unreconciled submit blocks.
+      requireTrue(!blocked(state, 2000));
+      requireTrue(!blocked({...state, count: 99}, 2000, {}));
       requireTrue(blocked({...state, pending: "unknown"}, 999999));
+      requireTrue(blocked(state, 60000, { min_interval_s: 60 }));
+      requireTrue(!blocked(state, 61001, { min_interval_s: 60 }));
+      requireTrue(blocked(state, 999999, { max_submissions: 2 }));
+      requireTrue(!blocked(state, 999999, { max_submissions: 3 }));
+      const original = originalOptionPattern("1K");
+      requireTrue(original.test("1K\\n原始大小 (1K)"));
+      requireTrue(original.test("download\\n1K\\n原始大小 (1K)"));
+      requireTrue(original.test("1K Original size (1K)"));
+      requireTrue(!original.test("2K\\n已高清重塑"));
+      requireTrue(!original.test("4K\\nUpscaled"));
+      requireTrue(!originalOptionPattern("2K").test("1K\\n原始大小 (1K)"));
+      requireTrue(originalOptionPattern("2K").test("2K\\n原始大小 (2K)"));
     """
     subprocess.run(["node", "--input-type=module"], input=source, text=True, check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node for SDK script contract tests")
+def test_settings_rpc_and_memory_binding_run_offline():
+    scripts = Path(__file__).parents[2] / "src" / "gflow_next" / "adapters" / "ego" / "scripts"
+    common = (scripts / "common.js").read_text()
+    helpers = common[common.index("function parseBatch"):common.index("// Return the responses")]
+    helpers += common[common.index("// Kcr7Ub returns"):common.index("async function memoryCards")]
+    helpers += common[common.index("function bindMemoryIds"):common.index("// Wait for a settings response")]
+    payload = json.dumps([[None, [None, [
+        ["a2e8d775-8bd6-4951-a53a-cfb150240c3b", "Brief", "Line one\nLine two"],
+        ["b32a7398-3a72-4c6c-b278-a358ce92f337", "Style", "Soft pencil"],
+    ]], None, None, 1]])
+    frame = json.dumps([["wrb.fr", "Kcr7Ub", payload, None, None, None, "generic"], ["di", 1]])
+    two_lines = json.dumps("Line one\nLine two")
+    response = ")]}'\n\n278\n" + frame + "\n25\n[[\"e\",4]]\n"
+    source = helpers + f"""
+      function requireTrue(test, label) {{ if (!test) throw Error("mismatch: " + label); }}
+      const response = {json.dumps(response)};
+      const payloads = parseBatch(response, "Kcr7Ub");
+      requireTrue(payloads.length === 1, "one payload");
+      requireTrue(parseBatch(response, "nzlxg").length === 0, "other rpc ignored");
+      const entries = memoryEntries(payloads[0]);
+      requireTrue(entries.length === 2 && entries[0].description === {two_lines}, "entries");
+      requireTrue(memoryEntries([[null, null]]) === null, "not a settings payload");
+      // A collapsed preview may differ in whitespace; the unique title still binds, and the server text wins.
+      const bound = bindMemoryIds([
+        {{ index: 0, name: "Style", description: "Soft pencil", enabled: false }},
+        {{ index: 1, name: "Brief", description: "Line one Line two", enabled: true }},
+      ], entries);
+      requireTrue(bound[0].id === "b32a7398-3a72-4c6c-b278-a358ce92f337", "exact match");
+      requireTrue(bound[1].id === "a2e8d775-8bd6-4951-a53a-cfb150240c3b", "title fallback");
+      requireTrue(bound[1].description === entries[0].description && bound[1].enabled, "server text, card switch");
+      const twins = bindMemoryIds([{{ name: "Style", description: "" }}, {{ name: "Style", description: "x" }}], entries);
+      requireTrue(twins.every(card => card.id === null), "duplicate titles stay unbound");
+    """
+    subprocess.run(["node", "--input-type=module"], input=source, text=True, check=True)
+
+
+def test_bridge_flags_unusual_activity_from_stderr_and_codes(monkeypatch, tmp_path):
+    outputs = iter([
+        SimpleNamespace(returncode=0, stdout="", stderr='{"status":"ok"}'),
+        SimpleNamespace(returncode=1, stdout="", stderr="Flow: 检测到异常活动，请稍后再试"),
+        SimpleNamespace(returncode=0, stdout="", stderr='{"status":"error","code":"unusual_activity"}'),
+    ])
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: next(outputs))
+    bridge = SdkBridge(tmp_path, executable="fake-ego")
+    assert "abnormal_activity" not in bridge.run("page_state", {}, timeout_s=1)
+    assert bridge.run("page_state", {}, timeout_s=1)["abnormal_activity"] is True
+    assert bridge.run("page_state", {}, timeout_s=1)["abnormal_activity"] is True
+
+
+def test_nb3_receipt_always_carries_phase_credits_media_id(tmp_path):
+    fake = FakeBridge()
+    fake.receipts["nb3_generate"] = {"status": "error", "code": "settings_mismatch", "timings_s": {}}
+    receipt = EgoFlowProject(fake, state_dir=tmp_path / "state").nb3_generate(
+        PROJECT, "draw a star", tmp_path / "x.png", min_interval_s=60, max_submissions=6)
+    assert {"phase", "credits", "media_id"} <= receipt.keys()
+    assert receipt["phase"] == "not_sent" and receipt["credits"] is None and receipt["media_id"] is None
+    params = fake.calls[0][1]
+    assert params["min_interval_s"] == 60 and params["max_submissions"] == 6

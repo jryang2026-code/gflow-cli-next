@@ -1,0 +1,135 @@
+{
+  "status": "ok",
+  "space_id": 9,
+  "page_label": "p2",
+  "project_id": "65e4c83f-d4ab-432c-b2c5-c53ea5408199",
+  "images": [
+    {
+      "id": "befdeaeb-96d7-45e8-8ee7-0ba7d8032c84",
+      "name": "Ben stands smiling under lanterns",
+      "collection_id": null
+    },
+    {
+      "id": "75963a37-1def-4728-8ece-0f1409a9243b",
+      "name": "Drawing yellow-orange digger Ben",
+      "collection_id": null
+    },
+    {
+      "id": "4787ed08-3e3e-4f98-9708-1e0bcbfeb782",
+      "name": "Drawing small yellow-orange digger",
+      "collection_id": null
+    },
+    {
+      "id": "0a8655f2-7c0f-4036-868b-97b7db67adc3",
+      "name": "gflow-next-c792b9b437ff2105be049897d335f3001ebd1c2d5d235aac61e8d9c37ac88b1a.jpg",
+      "collection_id": null
+    },
+    {
+      "id": "27714a08-cc7d-4f69-8049-e3d71d2c1268",
+      "name": "gflow-r2-body-fixture.png",
+      "collection_id": null
+    },
+    {
+      "id": "caf54f73-45cf-466f-b733-48ad5ddb1c19",
+      "name": "Orange five-point star sticker",
+      "collection_id": null
+    },
+    {
+      "id": "6a162679-f77f-460f-af02-d1072944a56e",
+      "name": "gflow-next-d03913ff6be78b08b09cd46883b04b331f55b5f7419d86fa4bc70d6bb15f39c8.jpg",
+      "collection_id": "c45f9fd6-0f4f-4d68-9267-f62b0775f007"
+    },
+    {
+      "id": "ae9cdb14-d0c4-4bcc-ac4f-e2c16a9f8727",
+      "name": "gflow-next-3116bd945f3930ae9db17068e5de2879eac58ec1ec24b2d72aa1a9f932738f05.jpg",
+      "collection_id": "5dc1a145-6d91-45e0-ab63-4b5f37814d22"
+    },
+    {
+      "id": "13a472ad-dff6-4d42-ae50-7fdf3fa7d8d9",
+      "name": "gflow-next-99f36e2ad6d3845c51af4d992b510aa234e9a85cb3ba7421ffdea3191b01a84c.jpg",
+      "collection_id": "6c335b07-e54d-4a69-bd40-ccd3e1e735b6"
+    },
+    {
+      "id": "56cf09cd-51c3-478e-95ac-e1925126ca3a",
+      "name": "gflow-next-0571d1e09b6e84f8323a486764653b7be2cfae71a2506399423dafbe71ec12bf.jpg",
+      "collection_id": "79d8d83b-2510-4cbf-8cbe-c8c43cf740bc"
+    }
+  ],
+  "characters": [
+    {
+      "id": "79f681c1-8970-49be-b6b1-c40a86d53c5e",
+      "name": "本（测试）",
+      "description": "Ben, a small golden-yellow excavator with exactly four wheels and exactly one digger arm. Careful and kind; he loves helping friends at the construction site.",
+      "voice": null
+    },
+    {
+      "id": "2b044e72-78ef-4ab5-b3b8-21525a72fde9",
+      "name": "R2 Orange Bot",
+      "description": "Friendly orange robot that moves slowly and speaks clearly.",
+      "voice": "charon"
+    }
+  ],
+  "collections": [
+    {
+      "id": "c45f9fd6-0f4f-4d68-9267-f62b0775f007",
+      "name": "地点参考二（测试）",
+      "media_ids": [
+        "6a162679-f77f-460f-af02-d1072944a56e"
+      ],
+      "partial": false
+    },
+    {
+      "id": "5dc1a145-6d91-45e0-ab63-4b5f37814d22",
+      "name": "地点参考（测试）",
+      "media_ids": [
+        "ae9cdb14-d0c4-4bcc-ac4f-e2c16a9f8727"
+      ],
+      "partial": false
+    },
+    {
+      "id": "6c335b07-e54d-4a69-bd40-ccd3e1e735b6",
+      "name": "晚安工地幼儿园（测试）",
+      "media_ids": [
+        "13a472ad-dff6-4d42-ae50-7fdf3fa7d8d9"
+      ],
+      "partial": false
+    },
+    {
+      "id": "79d8d83b-2510-4cbf-8cbe-c8c43cf740bc",
+      "name": "生日聚会地点（测试）",
+      "media_ids": [
+        "56cf09cd-51c3-478e-95ac-e1925126ca3a"
+      ],
+      "partial": false
+    }
+  ],
+  "style_memories": [
+    {
+      "id": "b32a7398-3a72-4c6c-b278-a358ce92f337",
+      "name": "gflow-next Style Bible（测试）",
+      "description": "Warm hand-drawn colored-pencil and soft watercolor children's picture-book illustration on cream textured paper, gentle pencil hatching and soft brown outlines, cozy autumn palette (golden yellow, brick red, sky blue, warm ochre ground).\nLinework: Rounded friendly vehicles with simple smiling faces drawn on their windshields, strictly 2D illustration.\nVideo style: Keep the look of the first frame: warm hand-drawn colored-pencil and soft watercolor children's picture-book illustration on cream textured paper, unchanged from start to end.\nMotion: Gentle slow storybook animation, smooth steady camera, soft natural motion.\nAvoid: 3D render look, CGI plastic look, photographic look, text, letters, numbers, watermark, flicker\nDialogue: dub_later\nRevision: keep outlines soft.",
+      "enabled": false,
+      "media_ids": []
+    },
+    {
+      "id": "a2e8d775-8bd6-4951-a53a-cfb150240c3b",
+      "name": "R2 recon brief",
+      "description": "Keep the recon project visually simple, with orange and blue geometric shapes.",
+      "enabled": false,
+      "media_ids": []
+    }
+  ],
+  "partial": {
+    "image": false,
+    "character": false,
+    "collection": false,
+    "style_memory": false
+  },
+  "timings_s": {
+    "project_ready": 0.004,
+    "scan": 0.61,
+    "entities": 17.691,
+    "collections": 18.78,
+    "style_memories": 3.52
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "status": "ok",
+  "space_id": 9,
+  "page_label": "p2",
+  "credits": 0,
+  "media_id": "befdeaeb-96d7-45e8-8ee7-0ba7d8032c84",
+  "phase": "completed",
+  "output": "/Volumes/1TB/个人项目/gflow-cli-next/next/research/P3_shots/nb3-character-run.png",
+  "timings_s": {
+    "project_ready": 5.386,
+    "attach": 0.927,
+    "quote": 0.092,
+    "submit_ack": null,
+    "result": 20.337,
+    "download": 3.3,
+    "upload": 0.0
+  },
+  "upload_cache_hits": 1,
+  "image": {
+    "codec_name": "mjpeg",
+    "width": 1344,
+    "height": 756,
+    "pix_fmt": "yuvj420p"
+  }
+}

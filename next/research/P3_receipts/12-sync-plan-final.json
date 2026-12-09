@@ -1,0 +1,33 @@
+{
+  "project_id": "65e4c83f-d4ab-432c-b2c5-c53ea5408199",
+  "entries": [
+    {
+      "key": "character:ben",
+      "action": "skip",
+      "reason": "unchanged",
+      "entity_id": "79f681c1-8970-49be-b6b1-c40a86d53c5e",
+      "local_digest": "d0fb5547467ab96245c5a74f3ec87ae53a451ee92e4e0186284448ac8618ef24",
+      "remote": {
+        "id": "79f681c1-8970-49be-b6b1-c40a86d53c5e",
+        "name": "本（测试）",
+        "description": "Ben, a small golden-yellow excavator with exactly four wheels and exactly one digger arm. Careful and kind; he loves helping friends at the construction site.",
+        "voice": ""
+      }
+    },
+    {
+      "key": "set:goodnight",
+      "action": "skip",
+      "reason": "unchanged",
+      "entity_id": "6c335b07-e54d-4a69-bd40-ccd3e1e735b6",
+      "local_digest": "d8853940076532c8ec9d1126668a29c93c64a1c8c6641df45cfcb1538c1e2544",
+      "remote": {
+        "id": "6c335b07-e54d-4a69-bd40-ccd3e1e735b6",
+        "name": "晚安工地幼儿园（测试）",
+        "media_ids": [
+          "13a472ad-dff6-4d42-ae50-7fdf3fa7d8d9"
+        ]
+      }
+    }
+  ],
+  "applied": []
+}

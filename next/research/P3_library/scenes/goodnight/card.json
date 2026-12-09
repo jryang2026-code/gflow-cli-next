@@ -1,0 +1,38 @@
+{
+  "id": "goodnight",
+  "revision": 2,
+  "draft": true,
+  "notes": [],
+  "flow_binding": {
+    "project_id": "65e4c83f-d4ab-432c-b2c5-c53ea5408199",
+    "entity_id": "6c335b07-e54d-4a69-bd40-ccd3e1e735b6",
+    "entity_kind": "scene",
+    "media_ids": {
+      "99f36e2ad6d3845c51af4d992b510aa234e9a85cb3ba7421ffdea3191b01a84c": "13a472ad-dff6-4d42-ae50-7fdf3fa7d8d9"
+    },
+    "last_synced_at": "2026-12-09T18:28:20.112553+00:00",
+    "state": "bound"
+  },
+  "name": "晚安工地幼儿园（测试）",
+  "canonical_descriptor": "night construction-site kindergarten",
+  "geometry_paragraph": "<TODO: fixed left-to-right layout of this set and the light direction>",
+  "time_of_day_variants": {},
+  "fixed_props": [],
+  "setups": {
+    "goodnight_empty": {
+      "plate": {
+        "path": "refs/scene_15.jpg",
+        "role": "geometry",
+        "label": "the approved goodnight empty plate",
+        "use_only_for": "the layout, colours and light",
+        "background": "scene",
+        "approved": true,
+        "sha256": "99f36e2ad6d3845c51af4d992b510aa234e9a85cb3ba7421ffdea3191b01a84c"
+      },
+      "visible_fixed_props": [],
+      "offscreen_fixed_props": []
+    }
+  },
+  "corrections": [],
+  "palette": []
+}

@@ -13,12 +13,36 @@ async function renameCollection(page, id, name) {
     await choose(page, '[role="menuitem"]', /(?:^|\n)(重命名|Rename)$/i, "Rename the bound collection");
   }
   await replaceText(page, editor, name);
+  await rpcPayloads(page, "O2COMe");
   await click(page, `${row} button.rename-confirm-button`, "Confirm collection display name");
+  await awaitRpc(page, "O2COMe");
   await page.waitForFunction(({ row, name }) =>
     document.querySelector(`${row} .item-label`)?.textContent.trim() === name, { row, name }, { timeout: 8000 });
 }
 
-async function operation({ params, page, timings, fields }) {
+// Flow lists a new collection only after a short delay, so a reload right after creating it can omit the row.
+async function waitForNavRow(page, projectId, id) {
+  const row = `mat-nav-list [data-item-id=${css(id)}]`;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const present = await page.waitForSelector(row, { state: "visible", timeout: attempt ? 6000 : 2000 })
+      .then(() => true, () => false);
+    if (present) return row;
+    await page.goto(projectUrl(projectId));
+    await ready(page, projectId);
+  }
+  throw new FlowError("collection_id", "The Flow collection did not appear in the library list.");
+}
+
+async function operation(context) {
+  await startRpcCapture(context.page);
+  try {
+    return await upsert(context);
+  } finally {
+    await stopRpcCapture(context.page);
+  }
+}
+
+async function upsert({ params, page, timings, fields }) {
   const { project_id: projectId, change } = params;
   const names = new Map();
   await measure(timings, "project_ready", async () => {
@@ -37,27 +61,41 @@ async function operation({ params, page, timings, fields }) {
     const created = (await collectionRows(page)).filter(row => !before.some(old => old.id === row.id));
     if (created.length !== 1) throw new FlowError("collection_id", "Could not verify the new collection ID.");
     id = created[0].id;
+    fields.entity_id = id;
+    // Renaming before the create RPC lands makes Flow drop the row from the list.
+    await awaitStored(page, id);
   } else if (!before.some(row => row.id === id)) {
     throw new FlowError("collection_id", "The bound Flow collection is not present.");
   }
   fields.entity_id = id;
   if (before.find(row => row.id === id)?.name !== change.name) await renameCollection(page, id, change.name);
-  let found = await collectionView(page, projectId, id);
+  let found = await collectionView(page, projectId, id, { fresh: true });
   await measure(timings, "attach", async () => {
     for (const name of names.values()) {
       if (found.rows.some(row => row.kind === "image" && row.name === name)) continue;
       await allMedia(page, projectId);
       const media = `${GRID}[aria-label=${css(name)}]`;
-      const collection = `mat-nav-list [data-item-id=${css(id)}]`;
-      await wait(page, media);
+      const collection = await waitForNavRow(page, projectId, id);
+      // Collections are folders: dragging from another collection would silently move it out of there.
+      if (!(await scrollGrid(page, "find", media)).found) {
+        throw new FlowError("media_filed", "The reference is already filed in another Flow collection.");
+      }
       await page.dragAndDrop(media, collection, { label: "Put reference in collection" });
-      found = await collectionView(page, projectId, id);
-      await waitForTile(page, name, "flow-image-tile img", 8000);
+      await page.waitForFunction(selector => !document.querySelector(selector), media, { timeout: 10000 });
     }
   });
-  found = await collectionView(page, projectId, id);
-  const existing = new Set(found.rows.filter(row => row.kind === "image").map(row => row.name));
-  if ([...names.values()].some(name => !existing.has(name))) {
+  const wanted = [...names.values()];
+  const filed = view => new Set(view.rows.filter(row => row.kind === "image").map(row => row.name));
+  found = await measure(timings, "readback", async () => {
+    let view = await collectionView(page, projectId, id, { fresh: true });
+    for (let round = 0; round < 4 && wanted.some(name => !filed(view).has(name)); round++) {
+      await page.waitForTimeout(1500);
+      view = await collectionView(page, projectId, id, { fresh: true });
+    }
+    return view;
+  });
+  const existing = filed(found);
+  if (wanted.some(name => !existing.has(name))) {
     throw new FlowError("collection_readback", "Flow did not retain the requested collection references.");
   }
   const verifiedIds = [...names.keys()];
@@ -65,7 +103,7 @@ async function operation({ params, page, timings, fields }) {
   for (const name of existing) {
     if (knownNames.has(name)) continue;
     verifiedIds.push(await openTile(page, projectId, name, "image"));
-    await collectionView(page, projectId, id);
+    await collectionView(page, projectId, id, { fresh: true });
   }
   return { entity_id: id, entity: { id, name: change.name, media_ids: verifiedIds } };
 }

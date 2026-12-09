@@ -1,0 +1,82 @@
+{
+ "result": {
+  "error": {
+   "status": "error",
+   "space_id": 9,
+   "page_label": "p1",
+   "entity_id": "6c335b07-e54d-4a69-bd40-ccd3e1e735b6",
+   "code": "ego_action",
+   "message": "Flow did not reach the expected UI state.",
+   "timings_s": {
+    "project_ready": 3.094,
+    "attach": 4.563
+   }
+  }
+ },
+ "log": [
+  {
+   "op": "project_snapshot",
+   "wall_s": 27.569,
+   "timings_s": {
+    "project_ready": 1.539,
+    "scan": 0.621,
+    "entities": 14.154,
+    "collections": 7.445,
+    "style_memories": 3.677
+   }
+  },
+  {
+   "op": "ensure_media",
+   "file": "char_ben_34.jpg",
+   "cache_hit": true,
+   "media_id": "0a8655f2-7c0f-4036-868b-97b7db67adc3",
+   "wall_s": 0.001,
+   "timings_s": {
+    "upload": 0.0
+   }
+  },
+  {
+   "op": "character",
+   "entity_id": "79f681c1-8970-49be-b6b1-c40a86d53c5e",
+   "entity": {
+    "id": "79f681c1-8970-49be-b6b1-c40a86d53c5e",
+    "name": "本（测试）",
+    "description": "Ben, a small golden-yellow excavator with exactly four wheels, exactly one digger arm, yellow hard hat and smiling face on windshield",
+    "voice": null
+   },
+   "wall_s": 5.299,
+   "timings_s": {
+    "project_ready": 0.656,
+    "attach": 1.169,
+    "readback": 1.698
+   }
+  },
+  {
+   "op": "ensure_media",
+   "file": "scene_15.jpg",
+   "cache_hit": true,
+   "media_id": "13a472ad-dff6-4d42-ae50-7fdf3fa7d8d9",
+   "wall_s": 0.001,
+   "timings_s": {
+    "upload": 0.0
+   }
+  },
+  {
+   "op": "collection",
+   "error": {
+    "status": "error",
+    "space_id": 9,
+    "page_label": "p1",
+    "entity_id": "6c335b07-e54d-4a69-bd40-ccd3e1e735b6",
+    "code": "ego_action",
+    "message": "Flow did not reach the expected UI state.",
+    "timings_s": {
+     "project_ready": 3.094,
+     "attach": 4.563
+    }
+   },
+   "wall_s": 8.862
+  }
+ ],
+ "wall_s": 41.752
+}

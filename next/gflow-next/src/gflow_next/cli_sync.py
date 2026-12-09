@@ -10,7 +10,8 @@ import click
 
 from .adapters.ego.flow import EgoFlowProject, FlowOperationError
 from .assets.sync import synchronize
-from .cli_ego import ego, emit
+from .cli_ego import ego, emit, lane_root_option
+from .scheduler.lane import LanePaused, acquire_lane
 
 
 @click.group()
@@ -25,7 +26,7 @@ def sync() -> None:
 @click.option("--enable-style/--disable-style", default=None, help="Plan the desired Flow memory state.")
 def sync_plan(library: Path, project: str, enable_style: bool | None) -> None:
     """Preview the direction and conflicts of each card."""
-    _run("plan", library, project, enable_style)
+    _run("plan", library, project, enable_style, None)
 
 
 @sync.command("push")
@@ -33,9 +34,10 @@ def sync_plan(library: Path, project: str, enable_style: bool | None) -> None:
               type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option("--project", required=True, help="Flow project UUID.")
 @click.option("--enable-style/--disable-style", default=None, help="Set the Flow memory state.")
-def sync_push(library: Path, project: str, enable_style: bool | None) -> None:
+@lane_root_option
+def sync_push(library: Path, project: str, enable_style: bool | None, root: Path) -> None:
     """Write cards whose local revisions changed."""
-    _run("push", library, project, enable_style)
+    _run("push", library, project, enable_style, root)
 
 
 @sync.command("pull")
@@ -44,17 +46,24 @@ def sync_push(library: Path, project: str, enable_style: bool | None) -> None:
 @click.option("--project", required=True, help="Flow project UUID.")
 def sync_pull(library: Path, project: str) -> None:
     """Read changes from Flow into already bound cards."""
-    _run("pull", library, project, None)
+    _run("pull", library, project, None, None)
 
 
 def _run(direction: Literal["plan", "push", "pull"], library: Path, project: str,
-         enable_style: bool | None) -> None:
+         enable_style: bool | None, lane_root: Path | None) -> None:
     try:
         project_id = str(UUID(project))
-        result = synchronize(EgoFlowProject(), library, project_id, direction, enable_style=enable_style)
+        if lane_root is None:  # plan and pull only read Flow
+            result = synchronize(EgoFlowProject(), library, project_id, direction, enable_style=enable_style)
+        else:
+            # Uploads and entity saves hold the account's Flow lane exclusively (no submit spacing).
+            with acquire_lane(lane_root).write():
+                result = synchronize(EgoFlowProject(), library, project_id, direction, enable_style=enable_style)
         emit(result)
         if any(entry["action"] == "conflict" for entry in result["entries"]):
             raise click.exceptions.Exit(2)
+    except LanePaused as exc:
+        raise click.ClickException(f"{exc}; run `gflow-next resume --unpause` after checking the account.") from exc
     except FlowOperationError as exc:
         emit(exc.receipt)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:

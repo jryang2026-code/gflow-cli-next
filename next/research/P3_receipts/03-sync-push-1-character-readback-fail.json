@@ -1,0 +1,56 @@
+{
+ "result": {
+  "error": {
+   "status": "error",
+   "space_id": 9,
+   "page_label": "p1",
+   "entity_id": "79f681c1-8970-49be-b6b1-c40a86d53c5e",
+   "code": "character_readback",
+   "message": "Flow did not retain the requested character fields.",
+   "timings_s": {
+    "project_ready": 2.312,
+    "attach": 9.168
+   }
+  }
+ },
+ "log": [
+  {
+   "op": "project_snapshot",
+   "wall_s": 29.619,
+   "timings_s": {
+    "project_ready": 1.806,
+    "scan": 0.623,
+    "entities": 12.717,
+    "collections": 9.983,
+    "style_memories": 4.354
+   }
+  },
+  {
+   "op": "ensure_media",
+   "file": "char_ben_34.jpg",
+   "cache_hit": true,
+   "media_id": "0a8655f2-7c0f-4036-868b-97b7db67adc3",
+   "wall_s": 0.0,
+   "timings_s": {
+    "upload": 0.0
+   }
+  },
+  {
+   "op": "character",
+   "error": {
+    "status": "error",
+    "space_id": 9,
+    "page_label": "p1",
+    "entity_id": "79f681c1-8970-49be-b6b1-c40a86d53c5e",
+    "code": "character_readback",
+    "message": "Flow did not retain the requested character fields.",
+    "timings_s": {
+     "project_ready": 2.312,
+     "attach": 9.168
+    }
+   },
+   "wall_s": 14.034
+  }
+ ],
+ "wall_s": 43.658
+}

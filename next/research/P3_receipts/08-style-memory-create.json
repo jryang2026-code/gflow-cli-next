@@ -1,0 +1,20 @@
+{
+ "status": "ok",
+ "space_id": 9,
+ "page_label": "p2",
+ "entity_id": "b32a7398-3a72-4c6c-b278-a358ce92f337",
+ "entity": {
+  "id": "b32a7398-3a72-4c6c-b278-a358ce92f337",
+  "name": "gflow-next Style Bible（测试）",
+  "description": "Warm hand-drawn colored-pencil and soft watercolor children's picture-book illustration on cream textured paper, gentle pencil hatching and soft brown outlines, cozy autumn palette (golden yellow, brick red, sky blue, warm ochre ground).\nLinework: Rounded friendly vehicles with simple smiling faces drawn on their windshields, strictly 2D illustration.\nVideo style: Keep the look of the first frame: warm hand-drawn colored-pencil and soft watercolor children's picture-book illustration on cream textured paper, unchanged from start to end.\nMotion: Gentle slow storybook animation, smooth steady camera, soft natural motion.\nAvoid: 3D render look, CGI plastic look, photographic look, text, letters, numbers, watermark, flicker\nDialogue: dub_later",
+  "enabled": false,
+  "media_ids": []
+ },
+ "timings_s": {
+  "project_ready": 0.004,
+  "open_settings": 1.387,
+  "attach": 2.891,
+  "readback": 1.502
+ },
+ "wall_s": 8.839
+}

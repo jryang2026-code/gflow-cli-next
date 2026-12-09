@@ -1,0 +1,96 @@
+{
+  "status": "ok",
+  "space_id": 9,
+  "page_label": "p1",
+  "project_id": "65e4c83f-d4ab-432c-b2c5-c53ea5408199",
+  "images": [
+    {
+      "id": "75963a37-1def-4728-8ece-0f1409a9243b",
+      "name": "Drawing yellow-orange digger Ben",
+      "collection_id": null
+    },
+    {
+      "id": "4787ed08-3e3e-4f98-9708-1e0bcbfeb782",
+      "name": "Drawing small yellow-orange digger",
+      "collection_id": null
+    },
+    {
+      "id": "0a8655f2-7c0f-4036-868b-97b7db67adc3",
+      "name": "gflow-next-c792b9b437ff2105be049897d335f3001ebd1c2d5d235aac61e8d9c37ac88b1a.jpg",
+      "collection_id": null
+    },
+    {
+      "id": "27714a08-cc7d-4f69-8049-e3d71d2c1268",
+      "name": "gflow-r2-body-fixture.png",
+      "collection_id": null
+    },
+    {
+      "id": "caf54f73-45cf-466f-b733-48ad5ddb1c19",
+      "name": "Orange five-point star sticker",
+      "collection_id": null
+    },
+    {
+      "id": "56cf09cd-51c3-478e-95ac-e1925126ca3a",
+      "name": "gflow-next-0571d1e09b6e84f8323a486764653b7be2cfae71a2506399423dafbe71ec12bf.jpg",
+      "collection_id": "79d8d83b-2510-4cbf-8cbe-c8c43cf740bc"
+    }
+  ],
+  "characters": [
+    {
+      "id": "96f62d0d-94d2-4ae2-8d72-964124190501",
+      "name": "本（测试）",
+      "description": "Ben is a small yellow-orange digger with one articulated arm, a front scoop, and a friendly face on the cab. He moves carefully and enjoys helping his friends.",
+      "voice": null
+    },
+    {
+      "id": "2b044e72-78ef-4ab5-b3b8-21525a72fde9",
+      "name": "R2 Orange Bot",
+      "description": "Friendly orange robot that moves slowly and speaks clearly.",
+      "voice": "charon"
+    }
+  ],
+  "collections": [
+    {
+      "id": "79d8d83b-2510-4cbf-8cbe-c8c43cf740bc",
+      "name": "生日聚会地点（测试）",
+      "media_ids": [
+        "56cf09cd-51c3-478e-95ac-e1925126ca3a"
+      ],
+      "partial": false
+    },
+    {
+      "id": "10421c34-63eb-4b51-9ca0-6836a62e6ebb",
+      "name": "未命名的集合",
+      "media_ids": [],
+      "partial": false
+    },
+    {
+      "id": "21b98326-1ae1-49bb-bc66-fc4379f83cf0",
+      "name": "未命名的集合",
+      "media_ids": [],
+      "partial": false
+    }
+  ],
+  "style_memories": [
+    {
+      "id": "a2e8d775-8bd6-4951-a53a-cfb150240c3b",
+      "name": "R2 recon brief",
+      "description": "Keep the recon project visually simple, with orange and blue geometric shapes.",
+      "enabled": false,
+      "media_ids": []
+    }
+  ],
+  "partial": {
+    "image": false,
+    "character": false,
+    "collection": false,
+    "style_memory": false
+  },
+  "timings_s": {
+    "project_ready": 0.012,
+    "scan": 0.624,
+    "entities": 13.558,
+    "collections": 7.655,
+    "style_memories": 3.799
+  }
+}
