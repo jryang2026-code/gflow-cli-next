@@ -1,0 +1,218 @@
+# R4 prompt lint rules (draft). Score = 100 - sum(penalty of fired rules), floor 0.
+# Gate: any severity=error blocks submission; score < 80 needs director sign-off.
+# applies: kf = NB3 keyframe, layer = NB3/gpt layer assets, omni, veo, gpt = gpt-image, all.
+# check: how an implementation decides (regex | count | card | json). {x} placeholders come from the cards.
+version: r4-0.1
+rules:
+  # ---------- structure & length ----------
+  - id: L01_length
+    applies: all
+    severity: error
+    penalty: 15
+    check: "len(prompt) > hard_max[template]  (kf 1400, omni 1400, veo 1400, gpt 1800, layer 1000)"
+    why: "gflow video-production skill: ~1,100-1,400 chars calibrated, longer prompts have returned HTTP 400."
+  - id: L02_length_soft
+    applies: all
+    severity: warn
+    penalty: 3
+    check: "len(prompt) outside target range in R4_templates/README.md"
+  - id: L03_slot_order
+    applies: [kf, omni, veo]
+    severity: warn
+    penalty: 5
+    check: "required slot markers appear in template order (ref roles → shot → cast → props → set → locks → style → avoid)"
+  - id: L04_punctuation
+    applies: all
+    severity: warn
+    penalty: 2
+    check: "regex: '\\.\\s*\\.' | ',\\s*,' | '\\s{2,}'"
+    why: "old keyframe assembly f\"{prompt}. {look}\" produced '..' in 22/22 keyframe prompts."
+  - id: L05_non_english
+    applies: all
+    severity: error
+    penalty: 10
+    check: "regex: '[\\u4e00-\\u9fff]' (Chinese leaked from camera/sfx fields)"
+    why: "Omni API docs: English is the only evaluated language."
+
+  # ---------- references ----------
+  - id: L10_ref_labels
+    applies: [kf, gpt, omni_r2v, veo_ingredients, layer]
+    severity: error
+    penalty: 10
+    check: "count of 'Image N is|Image N:|The (first|second|…) image' sentences == number of --ref; N follows --ref order"
+    why: "Google Nano Banana guides: 'Label reference images by role, and what not to copy'; old prompts: 0/22 labelled."
+  - id: L11_ref_cap
+    applies: all
+    severity: error
+    penalty: 20
+    check: "refs <= cap[model]  (nano3 14, nano2 10, nano-pro 10, omni-1.2-flash 7 in gflow / 6 per Omni API docs, veo-lite 3, veo-quality 0)"
+  - id: L12_vague_reference
+    applies: all
+    severity: warn
+    penalty: 3
+    check: "regex: '(exactly as in|same as) the (character )?reference' without an Image N / ordinal nearby"
+  - id: L13_deprecated_tags
+    applies: [omni]
+    severity: warn
+    penalty: 3
+    check: "regex: '<(IMAGE_REF_\\d+|VIDEO_REF_\\d+|FIRST_FRAME|LAST_FRAME)>'"
+    why: "Omni API docs mark these tags deprecated; describe roles in words."
+  - id: L14_environment_never_trimmed
+    applies: [kf, omni_r2v]
+    severity: error
+    penalty: 15
+    check: "if shot has a set plate in cards, it is in refs (consistency.md: environment is never trimmed)"
+
+  # ---------- entities, counts, lexicon ----------
+  - id: L20_canonical_verbatim
+    applies: [kf, gpt, layer]
+    severity: error
+    penalty: 10
+    check: "for every cast/prop id in shot: canonical_descriptor appears byte-identical exactly once"
+  - id: L21_short_verbatim
+    applies: [omni, veo]
+    severity: warn
+    penalty: 5
+    check: "for every visible cast id: short_descriptor or name appears; descriptors never paraphrased (fuzzy ratio < 0.9 to card = paraphrase)"
+  - id: L22_head_noun_collision
+    applies: all
+    severity: error
+    penalty: 15
+    check: "each head noun in {prop.name, character.part_lexicon values} maps to one entity per prompt; e.g. 'bucket' used for both Ben's scoop and the red pail"
+    why: "old prompts: 'bucket' means Ben's scoop in s08/s10/s12/s14/s27 and the set prop in s17/s18/s21."
+  - id: L23_count_declared
+    applies: [kf, gpt, omni, veo]
+    severity: error
+    penalty: 10
+    check: "each prop in frame is preceded by one|a single|exactly one|two|exactly N; total cast sentence 'Exactly N characters' present when cast >= 2 (image) "
+  - id: L24_invariants_present
+    applies: all
+    severity: error
+    penalty: 10
+    check: "every invariant with inject_when matching the shot appears (e.g. 'four … wheels', 'one single digger arm')"
+  - id: L25_size_anchor
+    applies: [kf, layer, gpt]
+    severity: warn
+    penalty: 4
+    check: "each prop in frame has size_anchor text"
+  - id: L26_confusable_guard
+    applies: [kf, gpt, omni]
+    severity: error
+    penalty: 10
+    check: "prop with confusables in frame and shot_size >= medium → disambiguator present; prop listed in props_offscreen → framing clause 'outside the frame' present"
+    why: "red pail read as gift box (s20, s22)."
+  - id: L27_text_surfaces
+    applies: all
+    severity: warn
+    penalty: 5
+    check: "regex '(sign|map|paper|drawing|board|scroll)' present → 'blank' or inset_content clause present"
+  - id: L28_palette_key_clash
+    applies: [layer]
+    severity: error
+    penalty: 15
+    check: "key colour name/hex not within ΔE<25 of any entity palette colour (green key vs green ribbon)"
+
+  # ---------- camera & time (video) ----------
+  - id: L30_camera_present
+    applies: [omni, veo]
+    severity: error
+    penalty: 10
+    check: "regex: '\\b(static|locked-off|push-in|pull-out|pan|tilt|dolly|track|crane|arc|follow)\\b'"
+    why: "old motion strings named a camera move in only 10/28 shots."
+  - id: L31_camera_conflict
+    applies: [omni, veo]
+    severity: warn
+    penalty: 5
+    check: "a camera move word together with 'steady camera'/'static' in the same prompt"
+    why: "old s09: 'camera tilts down' + 'smooth steady camera'."
+  - id: L32_shot_size_present
+    applies: [kf, gpt, veo]
+    severity: error
+    penalty: 8
+    check: "regex: '(extreme )?(wide|medium|close-up|close shot|full shot|top-down|insert)'"
+  - id: L33_beats_cover_duration
+    applies: [omni, veo]
+    severity: error
+    penalty: 10
+    check: "duration >= 6 → timestamps present; first t0 = 0, last t1 = duration, contiguous; each beat 1.5–5 s"
+    why: "failure-modes.md: ~1 s of action stretched over 8 s → the model invents action in the back half."
+  - id: L34_timestamp_format
+    applies: [omni, veo]
+    severity: warn
+    penalty: 3
+    check: "omni: '\\[\\d+-\\d+s\\]'; veo: '\\[\\d\\d:\\d\\d-\\d\\d:\\d\\d\\]'"
+  - id: L35_continuous_shot
+    applies: [omni]
+    severity: warn
+    penalty: 5
+    check: "video.continuous → 'one continuous shot' present"
+    why: "Omni guide: ask for 'one continuous shot'; s09 take1 had a mid-clip jump cut."
+  - id: L36_static_prop_as_destination
+    applies: [omni, veo]
+    severity: error
+    penalty: 15
+    check: "regex: '(toward|towards|to|at|into|reach(es)?) the {prop.name|prop.short}' where prop.behaviour_in_video == static"
+    why: "s17 take1 and s18 take1 duplicated the red bucket; both motion lines named it as the direction of travel or the gaze target."
+  - id: L37_vanish_words
+    applies: [omni, veo]
+    severity: warn
+    penalty: 5
+    check: "regex: '\\b(disappears?|vanish(es)?|turns into|transforms? into|becomes)\\b'"
+  - id: L38_first_frame_contradiction
+    applies: [omni]
+    severity: warn
+    penalty: 5
+    check: "beat 0 asks a cast member to enter/arrive/roll into the scene while cards say they are already in the keyframe"
+    why: "s18 motion 'Ben rolls slowly back into the birthday yard' over a keyframe where Ben already stands in the yard."
+  - id: L39_axis
+    applies: [omni, veo]
+    severity: warn
+    penalty: 4
+    check: "screen direction words (left/right) consistent with set.axis for consecutive shots of the same set"
+    why: "s12 take1 direction flip."
+
+  # ---------- negatives & vocabulary ----------
+  - id: L40_negation_budget
+    applies: all
+    severity: warn
+    penalty: 6
+    check: "count('\\bno\\b|\\bnot\\b|n't') <= 8, Avoid list <= 8 noun phrases"
+    why: "old video suffix carries 15 negations; Google guides: positive framing, negatives only for clean exclusions."
+  - id: L41_negated_action
+    applies: all
+    severity: warn
+    penalty: 5
+    check: "regex: '\\bno [a-z]+ing\\b|\\bdon.t\\b|\\bnever [a-z]+s?\\b' inside Avoid (actions in negation)"
+  - id: L42_banned_keywords
+    applies: all
+    severity: warn
+    penalty: 3
+    check: "gflow tools/banned.py list (8k, 4k, masterpiece, highly detailed, photorealistic …)"
+  - id: L43_film_format
+    applies: all
+    severity: error
+    penalty: 10
+    check: "regex: '(35mm|70mm|IMAX|film grain|film stock|anamorphic|cinematic)'"
+    why: "video-production SKILL step 6: film format words draw sprocket borders / letterbox."
+  - id: L44_style_conflict
+    applies: all
+    severity: error
+    penalty: 15
+    check: "style_bible says 2D → none of 'clay|plasticine|felt|stop-motion|3D|Pixar' outside the Avoid list"
+    why: "paoma-dub flow_clips STYLE_PRESETS default 'clay' would clash with this series."
+  - id: L45_dialogue_policy
+    applies: [omni, veo]
+    severity: error
+    penalty: 10
+    check: "dub_later → 'No dialogue' present and no quoted speech; native → quoted lines and <= 2.5 words/s (English)"
+  - id: L46_style_anchor
+    applies: all
+    severity: error
+    penalty: 10
+    check: "image: style.medium_descriptor verbatim; video: style.video_style_anchor verbatim"
+
+scoring:
+  bands:
+    - {min: 90, label: ship}
+    - {min: 80, label: ok_with_review}
+    - {min: 0, label: rewrite}

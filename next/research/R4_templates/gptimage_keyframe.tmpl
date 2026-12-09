@@ -1,0 +1,17 @@
+{{!-- gpt-image (2.5/2.6 family per OpenAI docs 2026-12; model name to be pinned by R5). OpenAI guidance: short labelled sections; label inputs "Image 1: …";
+     separate the change from the constraints; repeat the preserve list on every iteration. Labelled sections are fine here (unlike NB3/Omni which prefer prose). --}}
+Inputs:
+{{#refs}}Image {{n}}: {{label}} — use only for {{use_only_for}}.
+{{/refs}}
+Purpose: one 16:9 keyframe for a children's animated picture-book episode; it will be used as the first frame of a video clip.
+Scene: {{set.canonical_descriptor}}. [[if shot_size>=medium_wide]]{{set.geometry_paragraph}}[[/if]] {{light}}
+Shot: {{shot_size_words}}, {{angle_words}}. {{composition}}
+Characters (exactly {{cast_count_words}}):
+{{#cast}}- {{canonical_descriptor}}; {{position}}; {{action}}; {{expression}}.
+{{/cast}}
+Props:
+{{#props_in_frame}}- {{count_words}} {{canonical_descriptor}}; {{position}}; {{size_anchor}}{{#disambiguator}}; {{disambiguator}}{{/disambiguator}}.
+{{/props_in_frame}}{{#props_offscreen}}- {{short_descriptor}} is outside the frame.
+{{/props_offscreen}}
+Style: {{style.medium_descriptor}} {{style.palette_descriptor}} {{style.line_descriptor}} Match the drawing style of Image {{style_ref_n}} exactly.
+Constraints: {{#locks}}{{phrase}}; {{/locks}}no text, letters, numbers or watermark; no extra characters.

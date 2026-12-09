@@ -1,0 +1,30 @@
+{{!-- omni-1.2-flash. Official: Omni is "less prescriptive" than Veo, English is the only evaluated language, negative prompts are not a parameter (write exclusions in the prompt),
+     <IMAGE_REF_n>/<FIRST_FRAME> tags are deprecated → describe each input's role in plain words; ask for "one continuous shot" to stop self-invented cuts; timecode blocks like [0-3s].
+     Duration: integer 3-15 s. First+last frame: 3-10 s only. --}}
+
+{{!-- 1. INPUT ROLE (required) --}}
+[[if mode=i2v]]Use the provided image as the first frame and keep its composition.[[/if]]
+[[if mode=frames]]Use the first provided image as the opening frame and the second as the closing frame.[[/if]]
+[[if mode=r2v]]{{#refs}}The {{ordinal}} image shows {{label}} — use it only for {{use_only_for}}. {{/refs}}[[/if]]
+[[if continuous]]One continuous shot, no cuts.[[/if]]
+
+{{!-- 2. CAMERA (required — even when static) --}}
+Camera: {{camera_sentence}}.   {{!-- e.g. "locked-off wide shot at the same position for the whole shot" / "very slow push-in toward Ben's face" --}}
+
+{{!-- 3. TIMED BEATS (required when duration >= 6; 1 beat per 2.5-4 s; last t1 == duration) --}}
+{{#beats}}[{{t0}}-{{t1}}s] {{action}}{{#camera}} {{camera}}{{/camera}}
+{{/beats}}
+
+{{!-- 4. CONTINUITY (required): short descriptors + invariants of visible cast + count/position/static clause for every prop in frame --}}
+Continuity: {{#cast}}{{short_descriptor}} keeps {{invariant_phrases}}. {{/cast}}{{#props_in_frame}}{{prop_static_clause}} {{/props_in_frame}}
+{{!-- prop_static_clause = "The {{name}} is the only {{head_noun}} in the scene; it stays exactly where it is at {{position}}, same size, the whole time." --}}
+
+{{!-- 5. STYLE ANCHOR (required, short — the keyframe carries the look) --}}
+Style: {{style.video_style_anchor}} {{style.motion_descriptor}}
+
+{{!-- 6. SOUND (required — Omni generates audio by default) --}}
+[[if dialogue_policy=dub_later]]Sound: {{ambience}}{{#sfx}}, {{sfx}}{{/sfx}} only. No dialogue, no singing, no music. Mouths stay softly closed or smiling.[[/if]]
+[[if dialogue_policy=native]]{{#lines}}{{speaker_name}} says, {{delivery}}: "{{text_en}}" {{/lines}}Then a quiet pause.[[/if]]
+
+{{!-- 7. AVOID (nouns only, <= 8) --}}
+Avoid: {{avoid_list}}.

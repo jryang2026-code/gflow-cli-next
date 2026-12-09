@@ -1,0 +1,723 @@
+# R3 模型能力注册表草稿（gflow-cli-next）
+# 配套研究报告：next/research/R3_models.md
+# 更新日期：2026-12-10
+schema_version: 1
+updated_at: "2026-12-10"
+default_project_profile:
+  name: "kids_animation_16x9_1080p"
+  description: "《小挖掘机本》儿童动画（16:9，1080p，每集 ~28 镜，关键帧出图 + 图生视频 + 后期配音）"
+  default_video_model: "flow_omni_1_2_flash"
+  default_static_video_model: "flow_veo_3_1_lite"
+  default_keyframe_model_flow: "flow_nano_banana_3"
+  default_keyframe_model_layered_api: "gemini_api_nano_banana_3"
+  default_external_fallback_image_model: "openai_gpt_image_2_6_sunburst"
+
+models:
+  # ============================================================================
+  # 1. Google Flow 视频模型（在役）
+  # ============================================================================
+  - id: "flow_omni_1_2_flash"
+    display_name: "Omni 1.2 Flash"
+    provider: "google"
+    surface: "flow"
+    kind: "video"
+    status: "active"
+    retires_on: null
+    confidence: "official_and_measured"
+    gflow_aliases: ["omni-1.2-flash", "omni-1.2", "omni", "flash"]
+    flow_family_key: "macaron_cookie"
+    modalities:
+      - "t2v"
+      - "i2v"
+      - "i2v_first_last"
+      - "r2v"
+      - "extend"
+      - "v2v_edit"
+    durations_sec: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    max_duration_sec: 15
+    duration_constraints:
+      free_tier_max_sec: 10
+      paid_tier_max_sec: 15
+      first_last_max_sec: 10
+      extend_range_sec: [3, 10]
+    resolutions:
+      native: ["360p", "720p"]
+      upscale: ["1080p", "4k"]
+    aspect_ratios: ["16:9", "9:16"]
+    max_refs:
+      r2v_images_gflow: 7
+      v2v_edit_images_wire_cap: 5
+      extend_images_gflow: 3
+      supports_character_mention: true
+      supports_voice_ingredients_flow_web: true
+      supports_voice_ingredients_gflow: false
+    native_audio: true
+    lip_sync: "strong"
+    pricing:
+      currency: "flow_credits"
+      billing_unit: "per_second"
+      credits_per_sec:
+        "360p": 1
+        "720p": 3
+      upscale_credits:
+        "1080p": 0
+        "4k": 50
+      edit_same_as_generate: true
+      ultra_discount: false
+    strengths:
+      - "variable_duration_3_to_15s"
+      - "multi_ref_consistency"
+      - "physics_and_motion_quality"
+      - "camera_language_adherence"
+      - "reduced_jump_cuts"
+      - "in_place_v2v_edit"
+      - "single_segment_extend"
+      - "cheap_360p_draft_iteration"
+      - "free_1080p_upscale"
+    weaknesses:
+      - "r2v_does_not_lock_first_frame_composition"
+      - "slower_in_r2v_mode_approx_200s"
+      - "dynamic_in_video_text_still_warps"
+      - "complex_fast_collisions_can_micro_glitch"
+      - "2k_start_frame_upload_intermittently_rejected"
+    recommended_use_cases:
+      - "primary_i2v_story_shots"
+      - "character_action_and_mechanical_motion"
+      - "shots_longer_than_8s"
+      - "multi_character_shots_with_nb3_keyframe"
+      - "exact_first_last_frame_transitions_up_to_10s"
+      - "in_place_fix_of_almost_good_takes_via_edit"
+      - "360p_draft_motion_verification"
+    limitations:
+      - "首尾帧 i2v (--end-frame) 在 gflow 中目前必须走有头 Chrome"
+      - "2720x1530 关键帧需先缩放为 1920x1080 JPEG (<1MB) 再上传防 #719 拒收"
+      - "v2v edit 的参考图超过 5 张会被 Flow 静默截断"
+      - "gflow 暂不支持多段连续 extend 链与 Voice Ingredients"
+    gflow_transport_notes:
+      direct_http_shapes: ["t2v 4s 360p count=1 (9:16/16:9)", "video upscale 1080p"]
+      ui_headed_shapes: ["i2v --end-frame", "r2v >=2 refs", "video edit"]
+
+  - id: "flow_veo_3_1_lite"
+    display_name: "Veo 3.1 Lite"
+    provider: "google"
+    surface: "flow"
+    kind: "video"
+    status: "active"
+    retires_on: null
+    confidence: "official_and_measured"
+    gflow_aliases: ["veo-lite", "veo_3_1_lite", "lite"]
+    flow_family_key: "veo_3_1_lite"
+    modalities:
+      - "t2v"
+      - "i2v"
+      - "i2v_first_last"
+      - "r2v"
+    durations_sec: [4, 6, 8]
+    max_duration_sec: 8
+    duration_constraints:
+      cohort_note: "部分账号队列可能不显示时长选项而默认 8s"
+    resolutions:
+      native: ["720p"]
+      upscale: ["1080p", "4k"]
+    aspect_ratios: ["16:9", "9:16"]
+    max_refs:
+      r2v_images_gflow: 3
+      supports_character_mention: true
+    native_audio: true
+    lip_sync: "good_static_short"
+    pricing:
+      currency: "flow_credits"
+      billing_unit: "per_clip"
+      credits_per_clip_by_tier:
+        free_or_pro: 10
+        ultra: 5
+      credits_per_sec_effective_8s_ultra: 0.625
+      upscale_credits:
+        "1080p": 0
+        "4k": 50
+    strengths:
+      - "ultra_low_cost_5_credits_on_ultra"
+      - "clean_gentle_motion_for_static_or_ambient_shots"
+      - "low_hallucination_in_empty_establishing_shots"
+      - "good_short_static_talking_head_lip_sync"
+      - "free_1080p_upscale"
+    weaknesses:
+      - "max_8s_hard_cap"
+      - "no_extend_support"
+      - "no_v2v_edit_must_reroll"
+      - "max_3_refs_weak_multi_character_consistency"
+      - "weaker_complex_camera_and_fast_physics"
+    recommended_use_cases:
+      - "static_ambient_establishing_shots_up_to_8s"
+      - "gentle_camera_push_in_or_tilt_shots"
+      - "short_static_dialogue_closeups_up_to_8s"
+      - "low_cost_i2v_first_last_simple_transitions"
+    limitations:
+      - "无法使用 video extend 与 video edit"
+      - "超过 8 秒的分镜必须路由至 flow_omni_1_2_flash"
+      - "复杂角色交互与大运动易变形"
+    gflow_transport_notes:
+      direct_http_shapes: ["i2v local start frame 9:16 default duration"]
+      ui_headed_shapes: ["i2v --end-frame", "r2v >=2 refs"]
+
+  - id: "flow_veo_3_1_lite_lp"
+    display_name: "Veo 3.1 Lite (Lower Priority)"
+    provider: "google"
+    surface: "flow"
+    kind: "video"
+    status: "active"
+    retires_on: null
+    confidence: "official_and_community"
+    gflow_aliases: ["veo-lite-lp", "veo_3_1_lite_lower_priority", "lite-lp"]
+    flow_family_key: "veo_3_1_lite_low_priority"
+    modalities:
+      - "t2v"
+      - "i2v"
+      - "i2v_first_last"
+      - "r2v"
+    durations_sec: [4, 6, 8]
+    max_duration_sec: 8
+    resolutions:
+      native: ["720p"]
+      upscale: ["1080p", "4k"]
+    aspect_ratios: ["16:9", "9:16"]
+    max_refs:
+      r2v_images_gflow: 3
+      supports_character_mention: true
+    native_audio: true
+    lip_sync: "good_static_short"
+    pricing:
+      currency: "flow_credits"
+      billing_unit: "per_clip"
+      credits_per_clip_by_tier:
+        ultra_20x_only: 0
+      tier_requirement: "Google AI Ultra 20x ($199.99/mo) 或家庭组管理员"
+    strengths:
+      - "zero_credit_video_generation_for_eligible_ultra"
+      - "same_visual_baseline_as_veo_3_1_lite"
+    weaknesses:
+      - "slow_unpredictable_queue_latency"
+      - "restricted_to_top_ultra_tier"
+      - "same_8s_no_edit_no_extend_limits"
+    recommended_use_cases:
+      - "overnight_batch_ambient_shots"
+      - "zero_cost_prompt_exploration_on_ultra_20x"
+    limitations:
+      - "非 Ultra 20x 账号在 Flow 菜单中不可见"
+      - "高峰期排队时间较长，不适合交互式赶工"
+
+  # ============================================================================
+  # 2. Google Flow 视频模型（已下线，保留用于兼容检查与自动迁移）
+  # ============================================================================
+  - id: "flow_omni_1_1_flash"
+    display_name: "Omni 1.1 Flash"
+    provider: "google"
+    surface: "flow"
+    kind: "video"
+    status: "retired"
+    retires_on: "2026-12-07"
+    replaced_by: "flow_omni_1_2_flash"
+    confidence: "official_and_measured"
+    gflow_aliases: ["omni-flash", "omni_flash"]
+    flow_family_key: "abra"
+    modalities: ["t2v", "i2v", "i2v_first_last", "r2v", "v2v_edit"]
+    durations_sec: [4, 6, 8, 10]
+    max_duration_sec: 10
+    resolutions:
+      native: ["360p", "720p"]
+    aspect_ratios: ["16:9", "9:16"]
+    max_refs:
+      r2v_images_gflow: 7
+    native_audio: true
+    pricing:
+      currency: "flow_credits"
+      billing_unit: "per_clip"
+      historical_720p_credits: {4: 7, 6: 10, 8: 12, 10: 15}
+    strengths: ["historical_lower_cost"]
+    weaknesses: ["retired_2026_12_07", "inferior_consistency_vs_1_2"]
+    recommended_use_cases: []
+    limitations: ["已于 2026-12-07 下线，禁止新任务选用"]
+
+  - id: "flow_veo_3_1_fast"
+    display_name: "Veo 3.1 Fast"
+    provider: "google"
+    surface: "flow"
+    kind: "video"
+    status: "retired"
+    retires_on: "2026-12-07"
+    replaced_by: "flow_omni_1_2_flash"
+    confidence: "official_and_measured"
+    gflow_aliases: ["veo-fast", "veo_3_1_fast", "fast"]
+    flow_family_key: "veo_3_1_fast"
+    modalities: ["t2v", "i2v", "i2v_first_last", "r2v"]
+    durations_sec: [4, 6, 8]
+    max_duration_sec: 8
+    resolutions:
+      native: ["720p"]
+    aspect_ratios: ["16:9", "9:16"]
+    max_refs:
+      r2v_images_gflow: 3
+    native_audio: true
+    pricing:
+      currency: "flow_credits"
+      billing_unit: "per_clip"
+      historical_credits: 20
+    strengths: ["historical_balanced_speed"]
+    weaknesses: ["retired_2026_12_07"]
+    recommended_use_cases: []
+    limitations: ["已于 2026-12-07 下线，禁止新任务选用"]
+
+  - id: "flow_veo_3_1_quality"
+    display_name: "Veo 3.1 Quality"
+    provider: "google"
+    surface: "flow"
+    kind: "video"
+    status: "retired"
+    retires_on: "2026-12-07"
+    replaced_by: "flow_omni_1_2_flash"
+    confidence: "official_and_measured"
+    gflow_aliases: ["veo-quality", "veo_3_1_quality", "quality"]
+    flow_family_key: "veo_3_1_quality"
+    modalities: ["t2v", "i2v", "i2v_first_last"]
+    durations_sec: [4, 6, 8]
+    max_duration_sec: 8
+    resolutions:
+      native: ["720p", "1080p"]
+    aspect_ratios: ["16:9", "9:16"]
+    max_refs:
+      r2v_images_gflow: 0
+    native_audio: true
+    pricing:
+      currency: "flow_credits"
+      billing_unit: "per_clip"
+      historical_credits: 100
+    strengths: ["historical_cinematic_quality"]
+    weaknesses: ["retired_2026_12_07", "no_r2v", "very_expensive_100_credits"]
+    recommended_use_cases: []
+    limitations: ["已于 2026-12-07 下线，禁止新任务选用"]
+
+  # ============================================================================
+  # 3. Google Flow 图像模型（0 积分，走每日配额）
+  # ============================================================================
+  - id: "flow_nano_banana_3"
+    display_name: "Nano Banana 3 (Flow)"
+    provider: "google"
+    surface: "flow"
+    kind: "image"
+    status: "active"
+    retires_on: null
+    confidence: "official_and_measured"
+    gflow_aliases: ["nano3", "nano-3", "BELUGA_THINKING_MED"]
+    flow_family_key: "paper_volcano"
+    flow_wire_key: "BELUGA_THINKING_MED"
+    modalities:
+      - "t2i"
+      - "i2i"
+      - "multi_ref"
+      - "character_mention"
+    resolutions:
+      native_flow_measured_16x9: "2720x1530"
+      upscale: ["2k", "4k"]
+    aspect_ratios_gflow: ["16:9", "4:3", "1:1", "3:4", "9:16"]
+    aspect_ratios_flow_web_agent: ["21:9", "16:9", "4:3", "3:2", "5:4", "4:1", "8:1", "1:1", "9:16", "3:4", "2:3", "4:5", "1:4", "1:8"]
+    max_refs:
+      total: 14
+      objects: 10
+      characters: 4
+    thinking_levels_supported: ["low", "medium", "high"]
+    pricing:
+      currency: "flow_credits"
+      credits_per_image: 0
+      quota_type: "daily_image_quota"
+    strengths:
+      - "best_prompt_and_character_consistency_measured"
+      - "zero_flow_credits"
+      - "default_2k_detail_2720x1530"
+      - "14_refs_handles_full_cast_shots"
+      - "stable_2d_picture_book_and_3d_style"
+    weaknesses:
+      - "slow_in_gflow_90_to_400s"
+      - "16x9_with_refs_forces_headed_chrome_window"
+      - "gflow_cli_does_not_yet_expose_rgba_transparent_or_layers"
+    recommended_use_cases:
+      - "default_zero_credit_keyframe_generation"
+      - "multi_character_ensemble_keyframes_up_to_14_refs"
+      - "precision_retakes_with_explicit_negative_constraints"
+    limitations:
+      - "gflow 0.116.0 仅 9:16 无 ref 单张走直连无头，16:9+refs 必弹有头浏览器"
+      - "出图 2720x1530 需缩至 1920x1080 JPEG 后再喂 video i2v"
+      - "需要透明层/图层分解/SVG 时请路由至 gemini_api_nano_banana_3"
+
+  - id: "flow_nano_banana_2_1"
+    display_name: "Nano Banana 2.1 (Flow Default)"
+    provider: "google"
+    surface: "flow"
+    kind: "image"
+    status: "active"
+    retires_on: null
+    confidence: "official_and_measured"
+    gflow_aliases: ["nano2", "nano21", "nano2.1", "nano-2.1", "NARWHAL"]
+    flow_family_key: "beluga_display"
+    flow_wire_key: "BELUGA"
+    modalities: ["t2i", "i2i", "multi_ref", "character_mention"]
+    resolutions:
+      native_flow_measured_16x9: "1376x768"
+      upscale: ["2k", "4k"]
+    aspect_ratios_gflow: ["16:9", "4:3", "1:1", "3:4", "9:16"]
+    max_refs:
+      total_gflow: 10
+    thinking_levels_supported: ["low", "medium", "high"]
+    pricing:
+      currency: "flow_credits"
+      credits_per_image: 0
+      quota_type: "daily_image_quota"
+    strengths:
+      - "fast_60_to_85s_in_flow"
+      - "broadest_gflow_headless_direct_http_coverage"
+      - "zero_flow_credits"
+    weaknesses:
+      - "occasional_white_bg_or_washed_sky_style_break"
+      - "lower_default_resolution_1376x768"
+      - "no_transparent_background_or_layer_decompose"
+    recommended_use_cases:
+      - "fast_draft_storyboarding"
+      - "unattended_headless_batch_runs"
+      - "fallback_when_nano3_stalls"
+    limitations:
+      - "终稿关键帧角色一致性与画风稳定性弱于 nano3"
+
+  - id: "flow_nano_banana_2_lite"
+    display_name: "Nano Banana 2 Lite"
+    provider: "google"
+    surface: "flow"
+    kind: "image"
+    status: "active"
+    retires_on: null
+    confidence: "official_and_measured"
+    gflow_aliases: ["nano2-lite", "HARBOR_SEAL"]
+    flow_family_key: "harbor_seal"
+    flow_wire_key: "HARBOR_SEAL"
+    modalities: ["t2i", "i2i"]
+    resolutions:
+      native: ["1k"]
+    aspect_ratios_gflow: ["16:9", "4:3", "1:1", "3:4", "9:16"]
+    max_refs:
+      total_gflow: 3
+    pricing:
+      currency: "flow_credits"
+      credits_per_image: 0
+      quota_type: "daily_image_quota"
+    strengths:
+      - "ultra_fast_approx_4s_api_latency"
+      - "zero_flow_credits"
+    weaknesses:
+      - "max_3_refs"
+      - "1k_only"
+      - "draft_grade_detail_and_consistency"
+    recommended_use_cases:
+      - "rapid_composition_thumbnails"
+      - "high_volume_rough_ideation"
+    limitations:
+      - "不适合作为正式动画关键帧终稿"
+
+  - id: "flow_nano_banana_pro"
+    display_name: "Nano Banana Pro"
+    provider: "google"
+    surface: "flow"
+    kind: "image"
+    status: "active"
+    retires_on: null
+    confidence: "official_and_measured"
+    gflow_aliases: ["nano-pro", "GEM_PIX_2"]
+    flow_family_key: "nano_banana_pro"
+    flow_wire_key: "GEM_PIX_2"
+    modalities: ["t2i", "i2i", "multi_ref"]
+    resolutions:
+      native_flow_measured_16x9: "1376x768"
+      upscale: ["2k", "4k"]
+    aspect_ratios_gflow: ["16:9", "4:3", "1:1", "3:4", "9:16"]
+    max_refs:
+      total_gflow: 10
+    pricing:
+      currency: "flow_credits"
+      credits_per_image: 0
+      quota_type: "daily_image_quota"
+      api_usd_per_image: "0.134-0.24"
+    strengths:
+      - "legacy_multilingual_poster_text"
+    weaknesses:
+      - "superseded_by_nano3"
+      - "washed_out_faded_color_drift_measured"
+      - "weaker_composition_adherence_measured"
+      - "2x_to_4x_more_expensive_on_api_than_nano3"
+    recommended_use_cases: []
+    limitations:
+      - "本项目审计结论已淘汰，仅保留向后兼容"
+
+  - id: "flow_imagen_4"
+    display_name: "Imagen 4"
+    provider: "google"
+    surface: "flow"
+    kind: "image"
+    status: "retired"
+    retires_on: "2026-08-26"
+    replaced_by: "flow_nano_banana_3"
+    confidence: "official_and_measured"
+    gflow_aliases: ["imagen4", "image4", "IMAGEN_3_5"]
+    flow_family_key: null
+    flow_wire_key: "IMAGEN_3_5"
+    modalities: ["t2i"]
+    resolutions:
+      native: ["1k", "2k"]
+    aspect_ratios_gflow: ["16:9", "4:3", "1:1", "3:4", "9:16"]
+    max_refs:
+      total_gflow: 0
+    pricing:
+      currency: "usd"
+      historical_api_usd: "0.02-0.06"
+    strengths: []
+    weaknesses: ["removed_from_flow_menu", "retired_from_gemini_api"]
+    recommended_use_cases: []
+    limitations: ["flow.google.com 上触发 exit 36，Gemini API 已退市"]
+
+  # ============================================================================
+  # 4. Gemini API 图像模型（满血透明层/分层分解/无头自动化，可用 API 赠金）
+  # ============================================================================
+  - id: "gemini_api_nano_banana_3"
+    display_name: "Nano Banana 3 (Gemini API)"
+    provider: "google"
+    surface: "gemini_api"
+    kind: "image"
+    status: "active"
+    retires_on: null
+    confidence: "official_and_community"
+    api_model_id: "gemini-nano-banana-3"
+    gflow_aliases: []
+    modalities:
+      - "t2i"
+      - "i2i"
+      - "multi_ref"
+      - "transparent_rgba"
+      - "layer_decompose"
+      - "layered_svg"
+      - "mask_edit"
+    resolutions:
+      native: ["1k", "2k", "4k", "8k"]
+    aspect_ratios: ["21:9", "16:9", "4:3", "3:2", "5:4", "1:1", "4:5", "2:3", "3:4", "9:16", "4:1", "8:1", "1:4", "1:8"]
+    max_refs:
+      total: 14
+      objects: 10
+      characters: 4
+    thinking_levels_supported: ["minimal", "medium", "high"]
+    pricing:
+      currency: "usd"
+      billing_unit: "per_output_image_or_layer"
+      standard_usd:
+        "1k": 0.0336
+        "2k": 0.0504
+        "4k": 0.113
+        "8k": 0.3402
+      batch_usd:
+        "1k": 0.0168
+        "2k": 0.0252
+        "4k": 0.0567
+        "8k": 0.1701
+      layer_billing_note: "图层分解按返回的每一层单独计费（例如拆 4 层 ≈ 4x 单张价）"
+    strengths:
+      - "native_rgba_transparent_png"
+      - "3_to_6_layer_scene_decomposition_with_inpainted_bg"
+      - "layered_svg_with_live_editable_text"
+      - "binary_mask_pixel_isolated_editing"
+      - "exact_hex_color_and_font_control"
+      - "100pct_headless_api_no_browser_no_recaptcha"
+      - "paid_with_user_gemini_api_credits"
+      - "up_to_8k_resolution"
+    weaknesses:
+      - "requires_paid_api_billing_no_free_tier"
+      - "high_thinking_plus_4k_8k_needs_300s_plus_timeout"
+      - "multi_layer_decompose_multiplies_per_image_cost"
+    recommended_use_cases:
+      - "layered_compositing_pipeline_bg_char_prop"
+      - "decomposing_master_scenes_like_scene_21_into_clean_plates"
+      - "building_reusable_transparent_character_pose_library"
+      - "unattended_headless_ci_keyframe_generation"
+      - "harmonize_relight_pass_after_programmatic_compositing"
+      - "multilingual_editable_svg_title_or_map_assets"
+    limitations:
+      - "thinking_level 传入 'low' 会报 HTTP 400（合法值仅 minimal / medium / high）"
+      - "客户端超时建议设 >= 300s（尤其 thinking_level=high 或 4K/8K）"
+
+  # ============================================================================
+  # 5. OpenAI 外部补位图像模型（GPT Image 2.6）
+  # ============================================================================
+  - id: "openai_gpt_image_2_6_sunburst"
+    display_name: "GPT Image 2.6 Sunburst"
+    provider: "openai"
+    surface: "openai_api"
+    kind: "image"
+    status: "active"
+    retires_on: null
+    confidence: "official_and_community"
+    api_model_id: "gpt-image-2.6-sunburst"
+    gflow_aliases: []
+    modalities:
+      - "t2i"
+      - "i2i"
+      - "multi_ref"
+      - "transparent_rgba"
+      - "mask_edit"
+      - "markup_edit"
+      - "svg"
+      - "gif"
+    resolutions:
+      native: ["1k", "2k", "4k"]
+    aspect_ratios: ["custom", "16:9", "4:3", "1:1", "3:4", "9:16"]
+    max_refs:
+      total: 16
+    complexity_levels_supported: ["low", "medium", "high"]
+    pricing:
+      currency: "usd"
+      billing_unit: "per_million_tokens"
+      token_rates_usd_per_1m:
+        text_input: 5.0
+        image_input: 8.0
+        image_output: 30.0
+      batch_discount_pct: 50
+      estimated_usd_per_1024_image: "0.05-0.07"
+      estimated_usd_max_4k_image: 0.21
+      transparent_surcharge: 0
+      subscription_access: "ChatGPT / Codex 会员含订阅额度（5 小时滚动窗口）"
+    strengths:
+      - "top_tier_poster_and_title_card_typography_layout"
+      - "rich_cinematic_mood_and_aesthetic_polish"
+      - "intuitive_markup_guided_redpen_edits"
+      - "native_transparent_background_no_surcharge"
+      - "native_animated_gif_output"
+      - "up_to_16_reference_images"
+      - "independent_safety_filter_fallback_when_google_false_positives"
+    weaknesses:
+      - "no_automatic_multi_layer_raster_decomposition"
+      - "mixing_with_nb3_mid_episode_risks_subtle_style_shift"
+      - "token_billing_less_predictable_at_max_quality"
+    recommended_use_cases:
+      - "episode_title_cards_end_cards_and_xiaohongshu_3x4_covers"
+      - "redpen_markup_guided_manual_retouching"
+      - "fallback_when_google_safety_filter_blocks_benign_kids_prompt"
+      - "promotional_looping_cartoon_gif_stickers"
+    limitations:
+      - "勿与 NB3 混用于同一幕普通连续分镜，避免材质笔触跳变"
+      - "旧版 gpt-image-2 已停用 transparent 参数，务必调用 2.6 版本"
+
+  - id: "openai_gpt_image_2_6_flare"
+    display_name: "GPT Image 2.6 Flare"
+    provider: "openai"
+    surface: "openai_api"
+    kind: "image"
+    status: "active"
+    retires_on: null
+    confidence: "official_and_community"
+    api_model_id: "gpt-image-2.6-flare"
+    gflow_aliases: []
+    modalities:
+      - "t2i"
+      - "i2i"
+      - "multi_ref"
+      - "transparent_rgba"
+      - "mask_edit"
+      - "markup_edit"
+      - "svg"
+      - "gif"
+    resolutions:
+      native: ["1k", "2k", "4k"]
+    aspect_ratios: ["custom", "16:9", "4:3", "1:1", "3:4", "9:16"]
+    max_refs:
+      total: 16
+    complexity_levels_supported: ["low", "medium", "high"]
+    pricing:
+      currency: "usd"
+      billing_unit: "per_million_tokens"
+      token_rates_usd_per_1m:
+        text_input: 5.0
+        image_input: 8.0
+        image_output: 30.0
+      batch_discount_pct: 50
+      estimated_usd_per_1024_image: "0.025-0.04"
+      transparent_surcharge: 0
+      subscription_access: "ChatGPT / Codex 会员含订阅额度（5 小时滚动窗口）"
+    strengths:
+      - "ultra_fast_approx_6s_generation"
+      - "native_transparent_background_and_gif"
+      - "great_for_rapid_3d_lookdev_and_mood_exploration"
+    weaknesses:
+      - "lower_multi_turn_detail_consistency_than_sunburst_and_nb3"
+    recommended_use_cases:
+      - "fast_3d_or_2d_style_lookdev_brainstorming"
+      - "interactive_concept_drafts"
+    limitations:
+      - "正式分镜锁角色一致性请用 nb3 或 sunburst"
+
+# ==============================================================================
+# 6. 儿童动画声明式路由预设（供编排器直接读取）
+# ==============================================================================
+routing_presets:
+  establishing_static_short:
+    description: "静态氛围空镜 / 缓慢推拉（≤8s，无复杂角色运动）"
+    primary_model: "flow_veo_3_1_lite"
+    ultra_20x_zero_cost_option: "flow_veo_3_1_lite_lp"
+    fallback_model: "flow_omni_1_2_flash"
+    mode: "i2v"
+    resolution: "720p"
+    post_upscale: "1080p"
+    note: "Ultra 仅 5 积分/条；若分镜 >8s 自动切 flow_omni_1_2_flash；纯静景也可考虑本地 2.5D 视差（0 积分）"
+
+  dialogue_closeup:
+    description: "对白特写 / 表情反应镜"
+    primary_model: "flow_omni_1_2_flash"
+    budget_option_le_8s_static: "flow_veo_3_1_lite"
+    mode: "i2v"
+    resolution: "720p"
+    post_upscale: "1080p"
+    note: "外配 TTS 时 prompt 需抑制乱张嘴；原生口型时优先 Omni 1.2 便于 video edit 局部修错"
+
+  action_and_mechanical_motion:
+    description: "大运动 / 追逐 / 工程车机械臂与物理交互"
+    primary_model: "flow_omni_1_2_flash"
+    draft_pass_resolution: "360p"
+    final_pass_resolution: "720p"
+    mode: "i2v"
+    post_upscale: "1080p"
+    note: "先 360p（1 积分/s）验动作与四轮/单臂结构，再 720p（3 积分/s）正式拍"
+
+  multi_character_consistency:
+    description: "多角色同框 / 强身份锁定镜头"
+    keyframe_model: "flow_nano_banana_3"
+    keyframe_layered_model: "gemini_api_nano_banana_3"
+    primary_video_model: "flow_omni_1_2_flash"
+    primary_video_mode: "i2v"
+    alternate_video_mode: "r2v"
+    resolution: "720p"
+    post_upscale: "1080p"
+    note: "构图优先用 NB3 多参考/分层合成关键帧 + Omni 1.2 i2v；跨角度强锁角色才切 r2v"
+
+  exact_first_last_transition:
+    description: "精确首尾帧状态切换（≤10s）"
+    primary_model: "flow_omni_1_2_flash"
+    budget_option_le_8s: "flow_veo_3_1_lite"
+    mode: "i2v_first_last"
+    resolution: "720p"
+    post_upscale: "1080p"
+    note: "gflow 中 --end-frame 走有头 Chrome，需串行调度"
+
+  keyframe_layered_compositing:
+    description: "分层资产生产（背景板 + 透明角色层 + 透明道具层 + 融合打光）"
+    primary_model: "gemini_api_nano_banana_3"
+    resolution: "2k"
+    thinking_level_decompose: "high"
+    thinking_level_harmonize: "medium"
+    preprocess_for_flow_i2v: "resize_1920x1080_jpeg_under_1mb"
+
+  packaging_and_safety_fallback:
+    description: "片头标题卡 / 小红书封面 / 涂鸦返修 / Google 安全误杀兜底"
+    primary_model: "openai_gpt_image_2_6_sunburst"
+    fast_ideation_model: "openai_gpt_image_2_6_flare"
+    note: "仅用于包装图、Look-Dev 探索或安全过滤误伤兜底，不与 NB3 混用正片连续镜头"
