@@ -1,9 +1,15 @@
 """Route dry-run: model registry (data/model_registry.yaml) + shot features -> RoutePlan per job.
 
-Pure and offline. The registry is a data file migrated from research R3; several of
-its claims are not yet confirmed by live recon (R2), so every number used here is
-read from the file and can be corrected without touching code. Point
-GFLOW_NEXT_REGISTRY (or --registry) at an edited copy to override it.
+Pure and offline. The registry is a data file migrated from research R3 and corrected
+by live recon (R2 §1, SYNTHESIS.md); every number used here is read from the file and
+can be corrected without touching code. Point GFLOW_NEXT_REGISTRY (or --registry) at
+an edited copy to override it.
+
+Policy (SYNTHESIS "路由修正"):
+- draft / motion previz -> Veo 3.1 Lite [Lower Priority] (0 credits); Omni 360p if LP cannot take it
+- final -> Omni 1.2 Flash 720p; >10s doubles the per-second price, so a two-shot split is suggested
+- final static/ambient <=8s -> Veo 3.1 Lite (5 credits/clip)
+- transparent layers -> NB3 in Flow (0 credits) -> codex_gpt_image fallback; paid APIs only when allowed
 """
 
 from __future__ import annotations
@@ -33,7 +39,7 @@ from .contracts.prompt import CompiledPrompt
 from .contracts.shot import ShotSpec
 from .jsonio import digest
 
-ROUTER_VERSION = "gflow-next-router/0.1.0"
+ROUTER_VERSION = "gflow-next-router/0.2.0"
 HIGH_MOTION = re.compile(
     r"\b(rolls?|drives?|swings?|bounces?|pours?|tips?|lifts?|scampers?|runs?|digs?|scoops?|flies|fly|cheers?|"
     r"waves?|waving|lowers?|blows?|lowering|carrying|jumps?|turns?|tumbles?)\b", re.IGNORECASE)
@@ -67,6 +73,15 @@ class Registry:
     def active(self, mid: str) -> bool:
         return self.models.get(mid, {}).get("status") == "active"
 
+    def selectable(self, mid: str) -> bool:
+        """Active and not flagged `selectable: false` (retired/deprecated entries stay for migration only)."""
+        m = self.models.get(mid, {})
+        return m.get("status") == "active" and m.get("selectable", True) is not False
+
+    def gflow_alias(self, mid: str) -> str | None:
+        aliases = self.models.get(mid, {}).get("gflow_aliases") or []
+        return aliases[0] if aliases else None
+
 
 def _load(text: str, path: str) -> Registry:
     data = yaml.safe_load(text)
@@ -91,11 +106,16 @@ def load_registry(path: Path | str | None = None) -> Registry:
 @dataclass
 class RoutingPolicy:
     video_resolution: str = "720p"
-    account_tier: str = "free_or_pro"  # key into veo credits_per_clip_by_tier (free_or_pro | ultra | ultra_20x_only)
+    # Key into Veo Lite credits_per_clip_by_tier (ultra | free_or_pro | ultra_20x_only).
+    # None -> the registry's default_project_profile.account_tier (R2 measured an Ultra account).
+    account_tier: str | None = None
     authorized_external: list[str] = field(default_factory=list)  # e.g. ["gemini_api_nano_banana_3"]
+    allow_paid_api: bool = False  # Gemini API / OpenAI API spend real money: never chosen unless True
     prefer_veo_for_static: bool = True
     upscale: str | None = "1080p"
     keyframe_count: int = 1
+    quality: str = "final"  # final | draft (draft = motion previz on the 0-credit Veo Lite LP)
+    suggest_split: bool = True  # >10s Omni shots: report the cheaper two-shot split
 
     @classmethod
     def load(cls, path: Path | str | None) -> RoutingPolicy:
@@ -103,6 +123,12 @@ class RoutingPolicy:
             return cls()
         data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
         return cls(**data)
+
+    def tier(self, reg: Registry) -> str:
+        return self.account_tier or reg.profile.get("account_tier") or "ultra"
+
+    def paid_ok(self, model_id: str) -> bool:
+        return self.allow_paid_api and model_id in self.authorized_external
 
 
 @dataclass
@@ -149,27 +175,38 @@ def route_keyframe(shot: ShotSpec, f: ShotFeatures, reg: Registry, pol: RoutingP
                      reasons=[f"keyframe reuses approved image {shot.keyframe.image}"])
     reasons: list[str] = []
     warnings: list[str] = []
+    alternatives: list[str] = []
     model_id = reg.profile.get("default_keyframe_model_flow", "flow_nano_banana_3")
     backend = "upstream"
     if f.needs_alpha:
+        model_id = reg.profile.get("default_layer_model_flow", model_id)
+        reasons.append("needs transparent layers: NB3 in Flow renders true RGBA PNGs at 0 credits (R2 measured); "
+                       "use the nb3_layer_* targets")
+        fallback = reg.profile.get("default_layer_fallback_model", "codex_gpt_image")
+        if reg.selectable(fallback):
+            alternatives.append(f"{fallback} (fallback if NB3 alpha fails; subscription quota, needs a style ref)")
         api = reg.profile.get("default_keyframe_model_layered_api", "gemini_api_nano_banana_3")
-        if api in pol.authorized_external:
-            model_id, backend = api, "external_image"
-            reasons.append("needs transparent layers; layered API model is authorized")
-        else:
-            reasons.append("needs transparent layers; external API not authorized -> chroma-key layers on Flow "
-                           "(nb3_layer_* targets) and local matting")
-            warnings.append(f"{api} not in policy.authorized_external")
+        if reg.selectable(api) and pol.paid_ok(api):
+            alternatives.append(f"{api} (paid API, explicitly allowed)")
     elif shot.keyframe.model == "gpt-image":
-        ext = reg.profile.get("default_external_fallback_image_model", "openai_gpt_image_2_6_sunburst")
-        if ext in pol.authorized_external:
-            model_id, backend = ext, "external_image"
-            reasons.append("shot asks for gpt-image and the provider is authorized")
+        api = reg.profile.get("default_external_fallback_image_model", "openai_gpt_image_2_6_sunburst")
+        if reg.selectable(api) and pol.paid_ok(api):
+            model_id, backend = api, "external_image"
+            reasons.append("shot asks for gpt-image; paid OpenAI API is explicitly allowed")
+        elif reg.selectable("codex_gpt_image"):
+            model_id, backend = "codex_gpt_image", "external_image"
+            reasons.append("shot asks for gpt-image: Codex subscription lane (no API spend)")
         else:
-            warnings.append(f"shot asks for gpt-image but {ext} is not authorized; routed to Flow NB3")
+            warnings.append("shot asks for gpt-image but no gpt-image lane is selectable; routed to Flow NB3")
     elif shot.keyframe.model in ("nano2", "nano-pro"):
-        model_id = reg.resolve(shot.keyframe.model) or model_id
-        reasons.append(f"shot pins {shot.keyframe.model} (explicit quality tier)")
+        pinned = reg.resolve(shot.keyframe.model)
+        if pinned and reg.selectable(pinned):
+            model_id = pinned
+            reasons.append(f"shot pins {shot.keyframe.model} (explicit quality tier)")
+        else:
+            m = reg.models.get(pinned or "", {})
+            warnings.append(f"shot pins {shot.keyframe.model} ({m.get('status', 'unknown')}"
+                            f"{', retires ' + m['retires_on'] if m.get('retires_on') else ''}); routed to {model_id}")
     model = reg.models.get(model_id, {})
     if not reasons:
         reasons.append("character-consistent keyframe: NB3 is the default (best measured consistency, 0 credits)")
@@ -184,65 +221,150 @@ def route_keyframe(shot: ShotSpec, f: ShotFeatures, reg: Registry, pol: RoutingP
     cost = Cost(unit="flow_credits", amount=0)
     pricing = model.get("pricing") or {}
     if pricing.get("currency") == "usd":
-        usd = (pricing.get("standard_usd") or {}).get("2k", 0)
+        usd = (pricing.get("standard_usd") or {}).get("2k") or float(pricing.get("estimated_usd_max_4k_image", 0))
         layers = 3 if f.needs_alpha else 1
         cost = Cost(unit="usd_micros", amount=int(usd * 1_000_000 * layers * pol.keyframe_count))
     elif pricing.get("credits_per_image") is not None:
         cost = Cost(unit="flow_credits", amount=int(pricing["credits_per_image"]) * pol.keyframe_count)
     return _plan(job_id, backend, model_id, reg, estimated_cost=cost, reasons=reasons, warnings=warnings,
+                 alternatives=alternatives,
                  settings=RouteSettings(aspect="16:9", count=pol.keyframe_count, mode=shot.keyframe.mode))
 
 
-def _video_cost(model: dict[str, Any], duration: int, pol: RoutingPolicy) -> int | None:
+def video_credits(model: dict[str, Any], duration: int, resolution: str, tier: str = "ultra",
+                  count: int = 1) -> int | None:
+    """Flow credits for one request, or None when the model/tier/resolution has no price.
+
+    Omni 1.2 Flash bills per second in two bands (R2): up to `tier_break_sec` (10) at
+    credits_per_sec, every further second at credits_per_sec_over_break (2x).
+    """
     pricing = model.get("pricing") or {}
-    if pricing.get("billing_unit") == "per_second":
-        per = (pricing.get("credits_per_sec") or {}).get(pol.video_resolution)
-        return None if per is None else int(per) * duration
-    if pricing.get("billing_unit") == "per_clip":
+    unit = pricing.get("billing_unit")
+    if unit == "per_second":
+        per = (pricing.get("credits_per_sec") or {}).get(resolution)
+        if per is None:
+            return None
+        brk = pricing.get("tier_break_sec")
+        over = (pricing.get("credits_per_sec_over_break") or {}).get(resolution, per)
+        if brk is None or duration <= brk:
+            return int(per) * duration * count
+        return (int(per) * int(brk) + int(over) * (duration - int(brk))) * count
+    if unit == "per_clip":
         tiers = pricing.get("credits_per_clip_by_tier") or {}
-        if pol.account_tier in tiers:
-            return int(tiers[pol.account_tier])
-        return None
+        return int(tiers[tier]) * count if tier in tiers else None
     return None
 
 
-def _video_feasible(model: dict[str, Any], shot: ShotSpec, f: ShotFeatures, pol: RoutingPolicy) -> str | None:
+def _video_cost(model: dict[str, Any], duration: int, pol: RoutingPolicy, reg: Registry,
+                resolution: str | None = None) -> int | None:
+    return video_credits(model, duration, resolution or pol.video_resolution, pol.tier(reg))
+
+
+def split_durations(duration: int, max_part: int = 10, min_part: int = 3) -> list[int]:
+    """Smallest even-ish split of `duration` into parts <= max_part (each >= min_part)."""
+    parts = -(-duration // max_part)
+    base, extra = divmod(duration, parts)
+    out = [base + (1 if i < extra else 0) for i in range(parts)]
+    return out if min(out) >= min_part else [duration]
+
+
+def split_suggestion(model: dict[str, Any], duration: int, resolution: str, tier: str) -> dict[str, Any] | None:
+    """For a per-second model with a price break, the cheaper split into <=break shots (None if no saving)."""
+    brk = (model.get("pricing") or {}).get("tier_break_sec")
+    if not brk or duration <= brk:
+        return None
+    whole = video_credits(model, duration, resolution, tier)
+    parts = split_durations(duration, int(brk))
+    if len(parts) < 2 or whole is None:
+        return None
+    split = sum(video_credits(model, d, resolution, tier) or 0 for d in parts)
+    if split >= whole:
+        return None
+    return {"parts": parts, "credits": split, "whole_credits": whole, "saves": whole - split}
+
+
+def _video_feasible(model: dict[str, Any], shot: ShotSpec, f: ShotFeatures, pol: RoutingPolicy, reg: Registry,
+                    *, duration: int | None = None, resolution: str | None = None) -> str | None:
     """None when the model can take this shot, else the reason it cannot."""
-    if model.get("status") != "active":
-        return "retired"
+    duration = duration or shot.duration
+    resolution = resolution or pol.video_resolution
+    if model.get("status") != "active" or model.get("selectable", True) is False:
+        return model.get("status", "unknown") if model.get("status") != "active" else "not selectable"
     mode = {"i2v": "i2v", "r2v": "r2v", "frames": "i2v_first_last"}[shot.video.mode]
     if f.end_frame:
         mode = "i2v_first_last"
     if mode not in (model.get("modalities") or []):
         return f"no {mode}"
-    if shot.duration not in (model.get("durations_sec") or []):
-        return f"{shot.duration}s not in {model.get('durations_sec')}"
+    if duration not in (model.get("durations_sec") or []):
+        return f"{duration}s not in {model.get('durations_sec')}"
     fl_max = (model.get("duration_constraints") or {}).get("first_last_max_sec")
-    if f.end_frame and fl_max and shot.duration > fl_max:
+    if f.end_frame and fl_max and duration > fl_max:
         return f"first/last frame max {fl_max}s"
     if shot.video.mode == "r2v":
         cap = (model.get("max_refs") or {}).get("r2v_images_gflow")
         if cap is not None and f.n_refs > cap:
             return f"{f.n_refs} refs > r2v cap {cap}"
-    if pol.video_resolution not in ((model.get("resolutions") or {}).get("native") or []):
-        return f"no native {pol.video_resolution}"
-    if _video_cost(model, shot.duration, pol) is None:
-        return f"not available on tier {pol.account_tier}"
+    if resolution not in ((model.get("resolutions") or {}).get("native") or []):
+        return f"no native {resolution}"
+    if video_credits(model, duration, resolution, pol.tier(reg)) is None:
+        return f"not available on tier {pol.tier(reg)}"
     return None
 
 
+def _video_settings(shot: ShotSpec, resolution: str, duration: int) -> RouteSettings:
+    return RouteSettings(aspect="16:9", resolution=resolution, duration_s=duration, count=1, mode=shot.video.mode)
+
+
+def route_video_draft(shot: ShotSpec, f: ShotFeatures, reg: Registry, pol: RoutingPolicy) -> RoutePlan:
+    """Draft / motion previz: Veo 3.1 Lite [Lower Priority] (0 credits), Omni 360p when LP cannot take it."""
+    job_id = f"{shot.id}-video"
+    models = reg.models
+    lp = reg.profile.get("default_draft_video_model", "flow_veo_3_1_lite_lp")
+    lp_model = models.get(lp, {})
+    reasons: list[str] = []
+    warnings: list[str] = []
+    durations = sorted(lp_model.get("durations_sec") or [])
+    fit = [d for d in durations if d >= shot.duration]
+    d_lp = fit[0] if fit else (durations[-1] if durations else shot.duration)
+    res_lp = ((lp_model.get("resolutions") or {}).get("native") or ["720p"])[0]
+    why_not = _video_feasible(lp_model, shot, f, pol, reg, duration=d_lp, resolution=res_lp) if lp_model else "absent"
+    if why_not is None:
+        reasons.append("draft pass: Veo 3.1 Lite [Lower Priority] is 0 credits (R2) — motion previz before the "
+                       "final take")
+        if d_lp < shot.duration:
+            warnings.append(f"draft previews {d_lp}s of a {shot.duration}s shot (LP max {d_lp}s)")
+        cost = _video_cost(lp_model, d_lp, pol, reg, res_lp) or 0
+        return _plan(job_id, "upstream", lp, reg, reasons=reasons, warnings=warnings,
+                     estimated_cost=Cost(unit="flow_credits", amount=cost),
+                     settings=_video_settings(shot, res_lp, d_lp))
+    fb = reg.profile.get("draft_fallback_video_model", "flow_omni_1_2_flash")
+    res_fb = reg.profile.get("draft_fallback_resolution", "360p")
+    fb_why = _video_feasible(models.get(fb, {}), shot, f, pol, reg, resolution=res_fb)
+    if fb_why is None:
+        cost = _video_cost(models[fb], shot.duration, pol, reg, res_fb) or 0
+        reasons.append(f"draft pass: {lp} cannot take it ({why_not}); {fb} at {res_fb}")
+        return _plan(job_id, "upstream", fb, reg, reasons=reasons, estimated_cost=Cost(amount=cost),
+                     settings=_video_settings(shot, res_fb, shot.duration))
+    warnings.append(f"no draft route: {lp}: {why_not}; {fb}@{res_fb}: {fb_why}")
+    return _plan(job_id, "local", None, reg, warnings=warnings, settings=_video_settings(shot, res_fb, shot.duration))
+
+
 def route_video(shot: ShotSpec, f: ShotFeatures, reg: Registry, pol: RoutingPolicy) -> RoutePlan:
+    if pol.quality == "draft":
+        return route_video_draft(shot, f, reg, pol)
     job_id = f"{shot.id}-video"
     models = reg.models
     primary = reg.profile.get("default_video_model", "flow_omni_1_2_flash")
     static = reg.profile.get("default_static_video_model", "flow_veo_3_1_lite")
-    candidates = [m for m in (primary, static, "flow_veo_3_1_lite_lp") if m in models]
-    feasible = {m: _video_feasible(models[m], shot, f, pol) for m in candidates}
+    lp = reg.profile.get("default_draft_video_model", "flow_veo_3_1_lite_lp")
+    candidates = [m for m in dict.fromkeys((primary, static, lp)) if m in models]
+    feasible = {m: _video_feasible(models[m], shot, f, pol, reg) for m in candidates}
     ok = [m for m in candidates if feasible[m] is None]
     reasons: list[str] = []
     warnings: list[str] = []
+    alternatives: list[str] = []
     pinned = reg.resolve(shot.video.model) if shot.video.model != "omni-1.2-flash" else None
-    if pinned and not reg.active(pinned):
+    if pinned and not reg.selectable(pinned):
         replaced = models.get(pinned, {}).get("replaced_by")
         warnings.append(f"shot pins retired {shot.video.model}; replaced by {replaced}")
         pinned = replaced
@@ -253,7 +375,7 @@ def route_video(shot: ShotSpec, f: ShotFeatures, reg: Registry, pol: RoutingPoli
     elif (pol.prefer_veo_for_static and static in ok and f.motion == "low" and not f.dialogue
           and shot.duration <= models[static].get("max_duration_sec", 8)):
         choice = static
-        reasons.append("low-motion shot within Veo Lite durations: establishing_static_short preset (cheapest)")
+        reasons.append("static/ambient shot <=8s: Veo 3.1 Lite (5 credits/clip) — establishing_static_short")
     elif primary in ok:
         choice = primary
         why = []
@@ -265,7 +387,8 @@ def route_video(shot: ShotSpec, f: ShotFeatures, reg: Registry, pol: RoutingPoli
             why.append(f"{f.motion} motion")
         if f.dialogue:
             why.append("on-screen speaker")
-        reasons.append("Omni 1.2 Flash i2v (default story-shot model)" + (f": {', '.join(why)}" if why else ""))
+        reasons.append(f"Omni 1.2 Flash {pol.video_resolution} i2v (final story-shot model)"
+                       + (f": {', '.join(why)}" if why else ""))
     else:
         choice = None
         warnings.append("no registered video model can take this shot: "
@@ -275,15 +398,21 @@ def route_video(shot: ShotSpec, f: ShotFeatures, reg: Registry, pol: RoutingPoli
     if shot.video.mode == "r2v" and f.n_refs >= 2:
         reasons.append("r2v with >=2 refs runs headed in gflow")
     model = models.get(choice or "", {})
-    cost = _video_cost(model, shot.duration, pol) if choice else None
-    alternatives = []
+    cost = _video_cost(model, shot.duration, pol, reg) if choice else None
     for m in ok:
         if m != choice:
-            alternatives.append(f"{m} ({_video_cost(models[m], shot.duration, pol)} credits)")
+            alternatives.append(f"{m} ({_video_cost(models[m], shot.duration, pol, reg)} credits)")
+    if choice and pol.suggest_split:
+        sug = split_suggestion(model, shot.duration, pol.video_resolution, pol.tier(reg))
+        if sug:
+            parts = "+".join(f"{d}s" for d in sug["parts"])
+            alternatives.append(f"split into {len(sug['parts'])} shots <=10s ({parts}): {sug['credits']} credits, "
+                                f"saves {sug['saves']}")
+            warnings.append(f"{shot.duration}s > 10s doubles Omni's per-second price: split into {parts} to save "
+                            f"{sug['saves']} credits ({sug['whole_credits']} -> {sug['credits']})")
     return _plan(job_id, "upstream" if choice else "local", choice, reg, reasons=reasons, warnings=warnings,
                  alternatives=alternatives, estimated_cost=Cost(unit="flow_credits", amount=cost or 0),
-                 settings=RouteSettings(aspect="16:9", resolution=pol.video_resolution, duration_s=shot.duration,
-                                        count=1, mode=shot.video.mode))
+                 settings=_video_settings(shot, pol.video_resolution, shot.duration))
 
 
 def route_upscale(shot: ShotSpec, video: RoutePlan, reg: Registry, pol: RoutingPolicy) -> RoutePlan:
@@ -295,10 +424,45 @@ def route_upscale(shot: ShotSpec, video: RoutePlan, reg: Registry, pol: RoutingP
                  reasons=[f"{pol.upscale} upscale of the approved take ({credits} credits per registry)"])
 
 
+def estimate_passes(shots: list[ShotSpec], lib: CardLibrary | None, reg: Registry,
+                    pol: RoutingPolicy) -> dict[str, Any]:
+    """Draft and final credit estimates for an episode (keyframes are 0 credits on Flow NB3)."""
+    from dataclasses import replace
+
+    out: dict[str, Any] = {}
+    for name in ("draft", "final"):
+        p = replace(pol, quality=name)
+        total, by_model, split_saves, no_route = 0, {}, 0, []
+        for shot in shots:
+            f = shot_features(shot, lib)
+            kf = route_keyframe(shot, f, reg, p)
+            v = route_video(shot, f, reg, p)
+            if v.model_id is None:
+                no_route.append(shot.id)
+            total += v.estimated_cost.amount
+            if kf.estimated_cost.unit == "flow_credits":
+                total += kf.estimated_cost.amount
+            by_model[v.model_id or "none"] = by_model.get(v.model_id or "none", 0) + 1
+            if name == "final" and p.upscale and v.model_id:
+                total += route_upscale(shot, v, reg, p).estimated_cost.amount
+            if name == "final" and v.model_id:
+                sug = split_suggestion(reg.models[v.model_id], shot.duration, p.video_resolution, p.tier(reg))
+                split_saves += sug["saves"] if sug else 0
+        entry: dict[str, Any] = {"flow_credits": total, "video_by_model": by_model}
+        if name == "final":
+            entry["split_saves"] = split_saves
+            entry["flow_credits_if_split"] = total - split_saves
+        if no_route:
+            entry["no_route"] = no_route
+        out[name] = entry
+    return out
+
+
 # --------------------------------------------------------------------------- episode plan
 
 
 VIDEO_TARGET = {"flow_omni_1_2_flash": "omni", "flow_veo_3_1_lite": "veo", "flow_veo_3_1_lite_lp": "veo"}
+KEYFRAME_EXTERNAL = ("openai", "codex_gpt_image")
 
 
 def _summary(cp: CompiledPrompt) -> PromptSummary:
@@ -359,7 +523,8 @@ def plan_episode(
         kf_route = route_keyframe(shot, f, reg, pol)
         kf_cp = None
         if shot.keyframe.mode != "reuse":
-            target = "gptimage_keyframe" if kf_route.model_id and kf_route.model_id.startswith("openai") else "nb3_keyframe"
+            target = ("gptimage_keyframe" if kf_route.model_id and kf_route.model_id.startswith(KEYFRAME_EXTERNAL)
+                      else "nb3_keyframe")
             kf_cp = compile_or_none(target, shot)
             totals["keyframe_generate"] += 1
         else:
@@ -391,6 +556,8 @@ def plan_episode(
                             depends_on=[v_job.job_id], max_cost=u_route.estimated_cost)
             add(u_job, u_route, None)
         warnings += [f"{shot.id}: {w}" for r in (kf_route, v_route) for w in r.warnings]
+    totals["quality"] = pol.quality
+    totals["estimates"] = estimate_passes(shots, lib, reg, pol)
     return EpisodePlan(
         episode_id=episode_id, generated_by=ROUTER_VERSION, capability_revision=reg.revision,
         shots=[s.id for s in shots], entries=entries, totals=totals, warnings=warnings,

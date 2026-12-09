@@ -1,15 +1,22 @@
-# R3 模型能力注册表草稿（gflow-cli-next）
-# 配套研究报告：next/research/R3_models.md
-# 更新日期：2026-12-10
+# 模型能力注册表（gflow-cli-next）
+# 来源：R3 草稿（next/research/R3_models.md），按 R2 在线实测（next/research/R2_flow_recon.md §1，
+# 本账户 Ultra，2026-12-10 界面报价）与 SYNTHESIS.md 修正；冲突处以 R2 为准。
+# 字段约定：status=active 才可被路由选中；selectable=false 的条目只用于兼容检查/迁移提示。
 schema_version: 1
-updated_at: "2026-12-10"
+updated_at: "2026-12-10-r2"
 default_project_profile:
   name: "kids_animation_16x9_1080p"
   description: "《小挖掘机本》儿童动画（16:9，1080p，每集 ~28 镜，关键帧出图 + 图生视频 + 后期配音）"
-  default_video_model: "flow_omni_1_2_flash"
-  default_static_video_model: "flow_veo_3_1_lite"
+  account_tier: "ultra"                         # R2 实测账户；Veo Lite 报价按此档读取
+  default_video_model: "flow_omni_1_2_flash"     # 正式镜头
+  default_static_video_model: "flow_veo_3_1_lite"  # ≤8s 静态/空镜可选
+  default_draft_video_model: "flow_veo_3_1_lite_lp"  # 草稿/动作预演（0 点）
+  draft_fallback_video_model: "flow_omni_1_2_flash"  # LP 接不了时用 Omni 360p
+  draft_fallback_resolution: "360p"
   default_keyframe_model_flow: "flow_nano_banana_3"
-  default_keyframe_model_layered_api: "gemini_api_nano_banana_3"
+  default_layer_model_flow: "flow_nano_banana_3"     # 透明 RGBA 素材：Flow 内 NB3，0 点（R2 实测）
+  default_layer_fallback_model: "codex_gpt_image"    # NB3 透明失败时补位（Codex 会员额度）
+  default_keyframe_model_layered_api: "gemini_api_nano_banana_3"  # 仅 policy.allow_paid_api 时可选
   default_external_fallback_image_model: "openai_gpt_image_2_6_sunburst"
 
 models:
@@ -56,9 +63,19 @@ models:
     pricing:
       currency: "flow_credits"
       billing_unit: "per_second"
+      source: "R2 界面报价 2026-12-10（Ultra）"
+      # 3–10s：每秒 credits_per_sec；超过 tier_break_sec 的每一秒按 credits_per_sec_over_break 计
       credits_per_sec:
         "360p": 1
         "720p": 3
+      tier_break_sec: 10
+      credits_per_sec_over_break:
+        "360p": 2
+        "720p": 6
+      measured_quote_x1:
+        "360p": {3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9, 10: 10, 11: 12, 12: 14, 13: 16, 14: 18, 15: 20}
+        "720p": {3: 9, 4: 12, 5: 15, 6: 18, 7: 21, 8: 24, 9: 27, 10: 30, 11: 36, 12: 42, 13: 48, 14: 54, 15: 60}
+      count_multiplies: true   # x4 720p 15s = 240（R2 抽查）
       upscale_credits:
         "1080p": 0
         "4k": 50
@@ -75,6 +92,7 @@ models:
       - "cheap_360p_draft_iteration"
       - "free_1080p_upscale"
     weaknesses:
+      - "over_10s_seconds_cost_double_split_shots_instead"
       - "r2v_does_not_lock_first_frame_composition"
       - "slower_in_r2v_mode_approx_200s"
       - "dynamic_in_video_text_still_warps"
@@ -128,9 +146,10 @@ models:
     pricing:
       currency: "flow_credits"
       billing_unit: "per_clip"
+      source: "R2 界面报价 2026-12-10（Ultra）：4/6/8s 均 5 点/条，x4 8s = 20"
       credits_per_clip_by_tier:
-        free_or_pro: 10
         ultra: 5
+        free_or_pro: 10   # R3 资料，未经 R2 实测
       credits_per_sec_effective_8s_ultra: 0.625
       upscale_credits:
         "1080p": 0
@@ -167,7 +186,7 @@ models:
     kind: "video"
     status: "active"
     retires_on: null
-    confidence: "official_and_community"
+    confidence: "official_and_measured"
     gflow_aliases: ["veo-lite-lp", "veo_3_1_lite_lower_priority", "lite-lp"]
     flow_family_key: "veo_3_1_lite_low_priority"
     modalities:
@@ -189,9 +208,11 @@ models:
     pricing:
       currency: "flow_credits"
       billing_unit: "per_clip"
+      source: "R2 界面报价 2026-12-10：本 Ultra 账户菜单可见，4/6/8s 均 0 点，x4 8s 仍 0 点"
       credits_per_clip_by_tier:
+        ultra: 0
         ultra_20x_only: 0
-      tier_requirement: "Google AI Ultra 20x ($199.99/mo) 或家庭组管理员"
+      tier_requirement: "R2：本 Ultra 账户可见（R3 称仅 Ultra 20x，已被实测推翻）"
     strengths:
       - "zero_credit_video_generation_for_eligible_ultra"
       - "same_visual_baseline_as_veo_3_1_lite"
@@ -200,11 +221,13 @@ models:
       - "restricted_to_top_ultra_tier"
       - "same_8s_no_edit_no_extend_limits"
     recommended_use_cases:
+      - "draft_and_motion_previz_default"
       - "overnight_batch_ambient_shots"
-      - "zero_cost_prompt_exploration_on_ultra_20x"
+      - "zero_cost_prompt_exploration"
     limitations:
-      - "非 Ultra 20x 账号在 Flow 菜单中不可见"
+      - "非 Ultra 账号可能不可见（free_or_pro 档未测，按不可用处理）"
       - "高峰期排队时间较长，不适合交互式赶工"
+      - "只有 4/6/8s：>8s 镜头的草稿只预演前 8 秒"
 
   # ============================================================================
   # 2. Google Flow 视频模型（已下线，保留用于兼容检查与自动迁移）
@@ -215,6 +238,8 @@ models:
     surface: "flow"
     kind: "video"
     status: "retired"
+    selectable: false
+    in_flow_menu: false   # R2：两种视频模式菜单都没有
     retires_on: "2026-12-07"
     replaced_by: "flow_omni_1_2_flash"
     confidence: "official_and_measured"
@@ -244,6 +269,8 @@ models:
     surface: "flow"
     kind: "video"
     status: "retired"
+    selectable: false
+    in_flow_menu: false   # R2：两种视频模式菜单都没有
     retires_on: "2026-12-07"
     replaced_by: "flow_omni_1_2_flash"
     confidence: "official_and_measured"
@@ -273,6 +300,8 @@ models:
     surface: "flow"
     kind: "video"
     status: "retired"
+    selectable: false
+    in_flow_menu: false   # R2：两种视频模式菜单都没有
     retires_on: "2026-12-07"
     replaced_by: "flow_omni_1_2_flash"
     confidence: "official_and_measured"
@@ -315,10 +344,19 @@ models:
       - "i2i"
       - "multi_ref"
       - "character_mention"
+      - "transparent_rgba"   # R2：主编辑器凭提示词出真 RGBA PNG（1024x1024，四角 alpha=0），0 点
+    transparent_rgba:
+      surface: "flow_web"
+      how: "prompt (真实 alpha 通道、无白底、无棋盘格)"
+      measured: "2026-12-10 R2"
+      via_gflow: "untested"   # gflow 0.116 无透明开关；同一模型同一提示词，产物是否保留 alpha 需验证
     resolutions:
+      native: ["1k", "2k"]
       native_flow_measured_16x9: "2720x1530"
       upscale: ["2k", "4k"]
     aspect_ratios_gflow: ["16:9", "4:3", "1:1", "3:4", "9:16"]
+    aspect_ratios_flow_web:     # R2：14 项
+      ["8:1", "4:1", "21:9", "16:9", "3:2", "4:3", "5:4", "1:8", "1:4", "9:16", "2:3", "3:4", "4:5", "1:1"]
     aspect_ratios_flow_web_agent: ["21:9", "16:9", "4:3", "3:2", "5:4", "4:1", "8:1", "1:1", "9:16", "3:4", "2:3", "4:5", "1:4", "1:8"]
     max_refs:
       total: 14
@@ -329,8 +367,10 @@ models:
       currency: "flow_credits"
       credits_per_image: 0
       quota_type: "daily_image_quota"
+      source: "R2：1K/2K x1 与 2K x4 均 0 点"
     strengths:
       - "best_prompt_and_character_consistency_measured"
+      - "transparent_rgba_png_in_flow_zero_credits"
       - "zero_flow_credits"
       - "default_2k_detail_2720x1530"
       - "14_refs_handles_full_cast_shots"
@@ -338,15 +378,16 @@ models:
     weaknesses:
       - "slow_in_gflow_90_to_400s"
       - "16x9_with_refs_forces_headed_chrome_window"
-      - "gflow_cli_does_not_yet_expose_rgba_transparent_or_layers"
+      - "gflow_cli_has_no_resolution_or_transparency_flag"
     recommended_use_cases:
       - "default_zero_credit_keyframe_generation"
+      - "transparent_character_prop_layers"
       - "multi_character_ensemble_keyframes_up_to_14_refs"
       - "precision_retakes_with_explicit_negative_constraints"
     limitations:
       - "gflow 0.116.0 仅 9:16 无 ref 单张走直连无头，16:9+refs 必弹有头浏览器"
       - "出图 2720x1530 需缩至 1920x1080 JPEG 后再喂 video i2v"
-      - "需要透明层/图层分解/SVG 时请路由至 gemini_api_nano_banana_3"
+      - "透明层直接在 Flow 内用 NB3（0 点）；失败再用 codex_gpt_image 补位；多层自动分解可试 Flow Tools Image Extract（费用未测）"
 
   - id: "flow_nano_banana_2_1"
     display_name: "Nano Banana 2.1 (Flow Default)"
@@ -425,8 +466,10 @@ models:
     provider: "google"
     surface: "flow"
     kind: "image"
-    status: "active"
-    retires_on: null
+    status: "deprecated"      # R2：菜单标注「将于 12月22日停用」；路由不再选
+    selectable: false
+    retires_on: "2026-12-22"
+    replaced_by: "flow_nano_banana_3"
     confidence: "official_and_measured"
     gflow_aliases: ["nano-pro", "GEM_PIX_2"]
     flow_family_key: "nano_banana_pro"
@@ -453,6 +496,7 @@ models:
     recommended_use_cases: []
     limitations:
       - "本项目审计结论已淘汰，仅保留向后兼容"
+      - "2026-12-22 停用；镜头若钉住 nano-pro，路由改用 flow_nano_banana_3 并给警告"
 
   - id: "flow_imagen_4"
     display_name: "Imagen 4"
@@ -460,6 +504,8 @@ models:
     surface: "flow"
     kind: "image"
     status: "retired"
+    selectable: false
+    in_flow_menu: false   # R2：图片模型菜单中没有 Imagen
     retires_on: "2026-08-26"
     replaced_by: "flow_nano_banana_3"
     confidence: "official_and_measured"
@@ -489,6 +535,7 @@ models:
     surface: "gemini_api"
     kind: "image"
     status: "active"
+    requires_paid_api: true   # 仅 policy.allow_paid_api 且列入 authorized_external 时可选
     retires_on: null
     confidence: "official_and_community"
     api_model_id: "gemini-nano-banana-3"
@@ -656,19 +703,49 @@ models:
     limitations:
       - "正式分镜锁角色一致性请用 nb3 或 sunburst"
 
+  # ============================================================================
+  # 6. Codex 会员额度内的 gpt-image（透明素材补位，不花 API 赠金）
+  # ============================================================================
+  - id: "codex_gpt_image"
+    display_name: "gpt-image via Codex subscription"
+    provider: "openai"
+    surface: "codex_subscription"
+    kind: "image"
+    status: "active"
+    retires_on: null
+    confidence: "community"
+    gflow_aliases: []
+    backing_model: "openai_gpt_image_2_6_sunburst"
+    modalities: ["t2i", "i2i", "multi_ref", "transparent_rgba"]
+    resolutions:
+      native: ["1k", "2k"]
+    aspect_ratios: ["custom", "16:9", "4:3", "1:1", "3:4", "9:16"]
+    max_refs:
+      total: 16
+    pricing:
+      currency: "subscription"
+      credits_per_image: 0
+      quota_type: "codex_5h_rolling_window"
+    recommended_use_cases:
+      - "transparent_layer_fallback_when_nb3_alpha_fails"
+    limitations:
+      - "必须附风格参考图（已批准的 NB3 帧），并加「画面中不得出现任何道具」约束"
+      - "合成后需补接地阴影"
+      - "勿与 NB3 混用同一幕连续镜头的整帧关键帧"
+
 # ==============================================================================
-# 6. 儿童动画声明式路由预设（供编排器直接读取）
+# 7. 儿童动画声明式路由预设（供编排器直接读取）
 # ==============================================================================
 routing_presets:
   establishing_static_short:
     description: "静态氛围空镜 / 缓慢推拉（≤8s，无复杂角色运动）"
     primary_model: "flow_veo_3_1_lite"
-    ultra_20x_zero_cost_option: "flow_veo_3_1_lite_lp"
+    zero_cost_option: "flow_veo_3_1_lite_lp"
     fallback_model: "flow_omni_1_2_flash"
     mode: "i2v"
     resolution: "720p"
     post_upscale: "1080p"
-    note: "Ultra 仅 5 积分/条；若分镜 >8s 自动切 flow_omni_1_2_flash；纯静景也可考虑本地 2.5D 视差（0 积分）"
+    note: "5 点/条；若分镜 >8s 自动切 flow_omni_1_2_flash；纯静景也可考虑本地 2.5D 视差（0 积分）"
 
   dialogue_closeup:
     description: "对白特写 / 表情反应镜"
@@ -682,11 +759,12 @@ routing_presets:
   action_and_mechanical_motion:
     description: "大运动 / 追逐 / 工程车机械臂与物理交互"
     primary_model: "flow_omni_1_2_flash"
-    draft_pass_resolution: "360p"
+    draft_model: "flow_veo_3_1_lite_lp"
+    draft_fallback: "flow_omni_1_2_flash@360p"
     final_pass_resolution: "720p"
     mode: "i2v"
     post_upscale: "1080p"
-    note: "先 360p（1 积分/s）验动作与四轮/单臂结构，再 720p（3 积分/s）正式拍"
+    note: "先用 Veo Lite LP（0 点）预演动作；LP 接不了再 Omni 360p。正式 720p ≤10s 每秒 3 点，超过 10s 每秒 6 点 → 拆成两个 ≤10s 镜头"
 
   multi_character_consistency:
     description: "多角色同框 / 强身份锁定镜头"
@@ -710,7 +788,9 @@ routing_presets:
 
   keyframe_layered_compositing:
     description: "分层资产生产（背景板 + 透明角色层 + 透明道具层 + 融合打光）"
-    primary_model: "gemini_api_nano_banana_3"
+    primary_model: "flow_nano_banana_3"
+    fallback_model: "codex_gpt_image"
+    paid_api_option: "gemini_api_nano_banana_3"
     resolution: "2k"
     thinking_level_decompose: "high"
     thinking_level_harmonize: "medium"
