@@ -37,13 +37,12 @@ import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
-from pydantic import Field
-
-from ..contracts.common import Contract, ErrorEnvelope
+from ..contracts.common import ErrorEnvelope
 from ..contracts.jobs import RoutePlan
 from ..contracts.lifecycle import SubmitPhase, check_transition
+from ..contracts.receipts import SubmitReceipt
 from ..jsonio import atomic_write_json, digest, read_json
 from ..observability import NullRecorder, TimingRecorder
 
@@ -67,9 +66,6 @@ DEFAULT_TIMEOUT_S = {"image": 900.0, "video": 1800.0, "upscale": 900.0, "credits
 CLICK_USAGE_EXIT = 2
 CREDIT_CAP_EXIT = 45
 
-Charged = Literal["no", "maybe", "yes"]
-
-
 class UpstreamError(Exception):
     """Raised before anything is sent (prepare/validation); always phase not_sent."""
 
@@ -82,33 +78,6 @@ class UpstreamError(Exception):
     def envelope(self) -> ErrorEnvelope:
         return ErrorEnvelope(code=self.code, message=self.message,
                              details={"phase": SubmitPhase.NOT_SENT.value, "charged": "no", **self.details})
-
-
-class SubmitReceipt(Contract):
-    """What one upstream submit produced. Candidate for promotion into contracts/ (P0)."""
-
-    kind: Literal["submit_receipt"] = "submit_receipt"
-    schema_version: Literal[1] = 1
-    job_id: str
-    attempt_id: str
-    backend: Literal["upstream"] = "upstream"
-    op: str
-    phase: SubmitPhase
-    charged: Charged
-    next_action: str = "none"
-    retryable: bool = False
-    exit_code: int | None = None
-    model_id: str | None = None
-    project_id: str | None = None
-    media_ids: list[str] = Field(default_factory=list)
-    outputs: list[str] = Field(default_factory=list)
-    quoted_credits: int | None = None
-    expected_credits: int | None = None
-    max_credits: int | None = None
-    duration_s: float = 0.0
-    error: ErrorEnvelope | None = None
-    warnings: list[str] = Field(default_factory=list)
-    raw: dict[str, Any] | None = None
 
 
 # --------------------------------------------------------------------------- output parsing

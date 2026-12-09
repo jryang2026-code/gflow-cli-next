@@ -1,4 +1,4 @@
-"""`gflow-next` command line. Everything here is offline; nothing talks to Flow or runs gflow."""
+"""`gflow-next` command line. Planning commands are offline; `run`/`resume` drive the adapters (P7)."""
 
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ def _shot(lib: CardLibrary, ep: EpisodeSource, shot_id: str) -> ShotSpec:
 @click.group()
 @click.version_option(__version__, prog_name="gflow-next")
 def main() -> None:
-    """Offline planning layer for gflow: cards, prompt compiler, lint, route dry-run."""
+    """gflow-next: cards, prompt compiler, lint, routing, and the episode scheduler (run/review/resume)."""
 
 
 # ---------------------------------------------------------------------------------------- cards
@@ -394,8 +394,11 @@ main.add_command(_timings)
 main.add_command(cu)
 main.add_command(compose_cmd)
 
+from .cli_run import register_run_commands  # P7
 from .cli_sync import register_flow_commands
+
 register_flow_commands(main)
+register_run_commands(main)
 
 if __name__ == "__main__":  # pragma: no cover
     main()

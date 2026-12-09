@@ -12,6 +12,7 @@ from .common import SCHEMA_VERSION, Contract, ContractError, Cost, ErrorEnvelope
 from .jobs import AssetRevision, EpisodePlan, JobSpec, PlanEntry, PromptSummary, Reference, RoutePlan
 from .lifecycle import SubmitPhase, can_transition, check_transition, may_reschedule
 from .prompt import CompiledPrompt, LintFinding, LintReport, RefUse
+from .receipts import SubmitReceipt
 from .shot import ShotSpec
 from .ui import UiResult, UiTask
 
@@ -25,6 +26,7 @@ KINDS: dict[str, type[Contract]] = {
     "needs_ui_action": UiTask,
     "ui_result": UiResult,
     "episode_plan": EpisodePlan,
+    "submit_receipt": SubmitReceipt,
     "error": ErrorEnvelope,
 }
 
@@ -39,6 +41,7 @@ EXPORTED: dict[str, type[BaseModel]] = {
     "ui_task": UiTask,
     "ui_result": UiResult,
     "episode_plan": EpisodePlan,
+    "submit_receipt": SubmitReceipt,
     "error": ErrorEnvelope,
 }
 
@@ -92,6 +95,6 @@ def export_schemas(out_dir: Path) -> list[Path]:
 __all__ = [
     "AssetRevision", "CompiledPrompt", "Contract", "ContractError", "Cost", "EpisodePlan", "ErrorEnvelope",
     "JobSpec", "LintFinding", "LintReport", "PlanEntry", "PromptSummary", "RefUse", "Reference", "RoutePlan",
-    "ShotSpec", "SubmitPhase", "UiResult", "UiTask", "can_transition", "check_transition", "export_schemas",
+    "ShotSpec", "SubmitPhase", "SubmitReceipt", "UiResult", "UiTask", "can_transition", "check_transition", "export_schemas",
     "json_schemas", "may_reschedule", "parse_contract",
 ]

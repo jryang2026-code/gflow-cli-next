@@ -379,6 +379,8 @@ def _l31(text: str, c: LintContext) -> str | None:
 
 @rule("L32_shot_size_present")
 def _l32(text: str, c: LintContext) -> str | None:
+    if "layer" in c.tags:  # a cut-out layer has no framing (gptimage_layer carries both gpt and layer tags)
+        return None
     return None if SHOT_SIZE_RE.search(text) else "no shot size"
 
 
