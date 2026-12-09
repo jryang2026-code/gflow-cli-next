@@ -99,5 +99,6 @@ def from_ego(job_id: str, attempt_id: str, receipt: Mapping[str, Any], output: P
         media_ids=[str(receipt["media_id"])] if receipt.get("media_id") else [], outputs=outputs,
         quoted_credits=receipt.get("credits"), expected_credits=0, max_credits=0, error=error,
         raw={k: v for k, v in receipt.items() if k in ("status", "code", "message", "phase", "timings_s",
-                                                       "credits", "media_id", "upload_cache_hits")},
+                                                       "credits", "media_id", "upload_cache_hits",
+                                                       "abnormal_activity")},  # lane.looks_abnormal reads it
     )

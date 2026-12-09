@@ -1,8 +1,8 @@
-{{!-- Prop sheet: one prop per sheet; fills most of the frame; MUST have a scale anchor (consistency.md "every sheet needs a scale anchor"). One sheet per state. --}}
+{{!-- Prop layer (NB3, real RGBA: see nb3_layer_character.tmpl): one prop per sheet; fills most of the frame; MUST have a scale anchor (consistency.md "every sheet needs a scale anchor"). One sheet per state. --}}
 {{#refs}}Image {{n}} is {{label}} — use it only for {{use_only_for}}. {{/refs}}
 A prop reference sheet showing {{count_words}} {{canonical_descriptor}}{{#state}}, {{state}}{{/state}}, seen {{view_words}}, filling most of the frame.
 {{#disambiguator}}It is {{disambiguator}}.{{/disambiguator}}
 [[if scale_anchor_words]]For scale, {{scale_anchor_words}} stands beside it, cropped at the frame edge.[[/if]]
 {{style.medium_descriptor}}
-The background is one flat, even, solid {{background_words}} with no other objects.
-Exactly one {{prop_name}}. Avoid: a second {{prop_head_noun}}, {{confusable_exclusions}}, text, letters, watermark.
+Transparent background: a real alpha channel around the prop, with no white background, no checkerboard pattern, no floor, no shadow and no other objects.
+Exactly one {{prop_head_noun}}. Avoid: a second {{prop_head_noun}}, {{confusable_exclusions}}, text, letters, watermark.

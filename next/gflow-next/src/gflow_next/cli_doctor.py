@@ -102,7 +102,8 @@ def check_registry(registry: Path | None) -> dict[str, Any]:
 
 
 def check_runs_dir() -> dict[str, Any]:
-    root = Path(os.environ.get("GFLOW_NEXT_RUNS_DIR") or RUNS_DIR)
+    # the same resolution as run/resume/cu: GFLOW_NEXT_ROOT/.gflow-next/runs (GFLOW_NEXT_RUNS_DIR still wins)
+    root = Path(os.environ.get("GFLOW_NEXT_RUNS_DIR") or Path(os.environ.get("GFLOW_NEXT_ROOT") or ".") / RUNS_DIR)
     probe = root if root.exists() else next((p for p in root.parents if p.exists()), Path("."))
     writable = os.access(probe, os.W_OK)
     return _check("runs_dir", "ok" if writable else "fail",

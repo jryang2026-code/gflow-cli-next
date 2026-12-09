@@ -11,12 +11,13 @@ An approval is bound to the keyframe's sha256, so a regenerated keyframe needs a
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageDraw, ImageOps
 
-from ..jsonio import atomic_write_json, read_json
+from ..jsonio import atomic_write_bytes, atomic_write_json, read_json
 from .locks import file_lock
 from .state import now
 
@@ -65,8 +66,15 @@ def record_reject(review_dir: Path, shot_id: str, sha256: str | None, note: str 
 
 
 def contact_sheet(review_dir: Path, items: dict[str, dict[str, Any]], *, columns: int = 3) -> Path | None:
-    """Grid of keyframe thumbnails (shot id + sha prefix under each). Returns the PNG path."""
+    """Grid of keyframe thumbnails (shot id + sha prefix under each). Returns the PNG path.
+
+    Serialised with approve/reject under .review.lock; written through a unique temp file."""
     review_dir.mkdir(parents=True, exist_ok=True)
+    with file_lock(review_dir / ".review.lock"):
+        return _contact_sheet(review_dir, items, columns)
+
+
+def _contact_sheet(review_dir: Path, items: dict[str, dict[str, Any]], columns: int) -> Path | None:
     atomic_write_json(review_dir / "pending.json", {"generated_at": now(), "shots": items})
     if not items:
         return None
@@ -84,7 +92,7 @@ def contact_sheet(review_dir: Path, items: dict[str, dict[str, Any]], *, columns
         label = f"{sid}  {str(item.get('sha256') or '')[:8]}  {item.get('note') or ''}"
         draw.text((x + 8, y + THUMB[1] + 6), label, fill=(30, 30, 30))
     out = review_dir / "contact_sheet.png"
-    tmp = review_dir / ".contact_sheet.tmp.png"
-    sheet.save(tmp, format="PNG")
-    tmp.replace(out)
+    buf = io.BytesIO()
+    sheet.save(buf, format="PNG")
+    atomic_write_bytes(out, buf.getvalue())
     return out

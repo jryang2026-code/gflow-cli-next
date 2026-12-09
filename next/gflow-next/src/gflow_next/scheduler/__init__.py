@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Protocol, runtime_checkable
 
 from .backends import Nb3Port, NeedsUi, Ports
-from .lane import FlowLane, LanePaused, looks_abnormal
+from .lane import FlowLane, LanePaused, acquire_lane, lane_path, looks_abnormal
 from .ledger import BudgetExceeded, CreditLedger, Reservation
 from .runner import EpisodeRunner, RunResult, dry_run, parse_shots, preview_shot, summarize
 from .state import RunConfig, RunState, RunStore, ShotState, StepState, resolve_run_id
@@ -32,5 +32,5 @@ class BudgetLedger(Protocol):
 __all__ = [
     "BudgetExceeded", "BudgetLedger", "CreditLedger", "EpisodeRunner", "FlowLane", "LanePaused", "Nb3Port",
     "NeedsUi", "Ports", "Reservation", "RunConfig", "RunResult", "RunState", "RunStore", "ShotState", "StepState",
-    "dry_run", "looks_abnormal", "parse_shots", "preview_shot", "resolve_run_id", "summarize",
+    "acquire_lane", "dry_run", "lane_path", "looks_abnormal", "parse_shots", "preview_shot", "resolve_run_id", "summarize",
 ]

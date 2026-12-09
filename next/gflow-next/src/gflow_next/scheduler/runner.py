@@ -25,11 +25,12 @@ An unknown attempt is never resubmitted until reconcile proves it was not sent.
 from __future__ import annotations
 
 import inspect
+import io
 import re
-import shutil
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -41,8 +42,17 @@ from ..contracts.receipts import SubmitReceipt
 from ..contracts.shot import ShotSpec
 from ..contracts.ui import UiTask
 from ..episode import EpisodeSource
-from ..jsonio import atomic_write_json, atomic_write_text, digest, read_json, sha256_file
+from ..jsonio import (
+    atomic_copy_file,
+    atomic_write_bytes,
+    atomic_write_json,
+    atomic_write_text,
+    digest,
+    read_json,
+    sha256_file,
+)
 from ..routing import (
+    KEYFRAME_EXTERNAL,
     VIDEO_TARGET,
     RoutingPolicy,
     load_registry,
@@ -52,14 +62,15 @@ from ..routing import (
     shot_features,
 )
 from .backends import NeedsUi, Ports, from_ego, from_mapping, wants_ui
-from .lane import FlowLane, LanePaused, looks_abnormal
+from .lane import FlowLane, LanePaused, acquire_lane, looks_abnormal
 from .ledger import BudgetExceeded, CreditLedger
-from .locks import file_lock
+from .locks import exclusive_or_fail, file_lock
 from .review import contact_sheet, is_approved
-from .state import STEPS, RunConfig, RunState, RunStore, StepState, now, runs_root
+from .state import STEPS, RunConfig, RunState, RunStore, StepState, now
 
 SCHEDULER_VERSION = "gflow-next-scheduler/0.1.0"
-KEYFRAME_EXTERNAL = ("openai", "codex_gpt_image")
+I2V_MAX_SIZE = (1920, 1080)  # Flow #719: 2K keyframes are refused as i2v first frames
+I2V_MAX_BYTES = 1_000_000
 
 
 class StepStop(Exception):
@@ -91,7 +102,7 @@ def parse_shots(spec: str | None, available: list[str]) -> list[str]:
 def preview_shot(shot: ShotSpec, duration: int) -> ShotSpec:
     """The shot retimed to `duration` (draft previews run on 4/6/8 s Veo Lite LP).
 
-    Beats are scaled proportionally (rounded to 0.5 s) so every action stays in the preview
+    Beats are scaled proportionally (rounded to whole seconds) so every action stays in the preview
     and no segment shrinks to a sliver; the compiled prompt then lints against the model's
     real duration.
     """
@@ -99,8 +110,8 @@ def preview_shot(shot: ShotSpec, duration: int) -> ShotSpec:
         return shot
     k = duration / shot.duration
 
-    def at(t: float) -> float:
-        return min(float(duration), round(t * k * 2) / 2)
+    def at(t: float) -> float:  # whole seconds: Veo timestamps are [00:SS-00:SS]
+        return min(float(duration), float(int(t * k + 0.5)))
 
     beats = [b.model_copy(update={"t0": at(b.t0), "t1": at(b.t1)}) for b in shot.beats]
     beats[-1] = beats[-1].model_copy(update={"t1": float(duration)})
@@ -150,8 +161,7 @@ class RunResult:
 class EpisodeRunner:
     def __init__(self, root: Path, config: RunConfig, ports: Ports, *, lane: FlowLane | None = None,
                  registry: Any = None, clock: Callable[[], float] | None = None,
-                 sleep: Callable[[float], None] | None = None, max_retries: int = 2,
-                 keyframe_resolution: str = "2K"):
+                 sleep: Callable[[float], None] | None = None, keyframe_resolution: str = "2K"):
         self.root = Path(root).resolve()
         self.config = config
         self.ports = ports
@@ -174,9 +184,8 @@ class EpisodeRunner:
             lane_kw["clock"] = clock
         if sleep:
             lane_kw["sleep"] = sleep
-        self.lane = lane or FlowLane(runs_root(self.root).parent / "flow_lane.json", **lane_kw)
+        self.lane = lane or acquire_lane(self.root, **lane_kw)
         self.ledger = CreditLedger(self.store.dir / "ledger.json", cap=config.max_credits)
-        self.max_retries = max_retries
         self.keyframe_resolution = keyframe_resolution
         self._paused = threading.Event()
         self._compiler = None
@@ -190,7 +199,7 @@ class EpisodeRunner:
         if self._queue is None:
             from ..adapters.computer_use import UiQueue
 
-            self._queue = UiQueue(self.root, self.config.run_id, asset_root=self.root)
+            self._queue = UiQueue(self.root, self.config.run_id, asset_root=self.root, lane=self.lane)
         return self._queue
 
     def compile(self, target: str, shot: ShotSpec | None, **opts: Any) -> CompiledPrompt:
@@ -229,6 +238,11 @@ class EpisodeRunner:
 
     # ------------------------------------------------------------------ entry
     def run(self) -> RunResult:
+        """Drive the run. Exactly one process may drive a run id at a time (raises LockBusy otherwise)."""
+        with exclusive_or_fail(self.store.dir / ".run.lock", f"run {self.config.run_id}"):
+            return self._run()
+
+    def _run(self) -> RunResult:
         self.store.write_config(self.config)
         self.store.init(self.episode.episode_id, self.config.tier, list(self.shots))
         if self.config.reuse_from:
@@ -384,7 +398,7 @@ class EpisodeRunner:
             if self._fresh(sid, "keyframe", dg):
                 return
             dst = self._shot_dir(sid, "keyframe") / f"reuse{src.suffix.lower()}"
-            shutil.copyfile(src, dst)
+            atomic_copy_file(src, dst)
             self._upd(sid, "keyframe", status="done", digest=dg, outputs=[str(dst)], sha256=sha, backend="local",
                       reason=None, data={"source": str(src)})
             return
@@ -399,6 +413,8 @@ class EpisodeRunner:
         if st.status == "unknown":
             self._reconcile(sid, "keyframe", st)
             st = self._get(sid, "keyframe")
+            if st.status == "done":
+                return
             if st.status != "pending":
                 raise StepStop("keyframe outcome unknown")
         if st.status == "waiting_ui":
@@ -446,12 +462,22 @@ class EpisodeRunner:
                     "out_dir": str(self._shot_dir(sid, step) / "gflow"), "project_id": self.config.project_id,
                 }, op="image", layer=layer)
             last = receipt
-            if receipt.phase == SubmitPhase.NOT_SENT and not wants_ui(receipt):
-                continue  # safe to try the next backend
+            if receipt.phase == SubmitPhase.NOT_SENT and not wants_ui(receipt) and \
+                    not looks_abnormal(receipt.model_dump(mode="json")):
+                continue  # safe to try the next backend (never after an unusual-activity signal)
             break
         assert last is not None
         if layer is not None and last.phase == SubmitPhase.NOT_SENT and not wants_ui(last):
-            return []  # the caller falls back to gpt-image for this layer
+            return []  # the caller falls back to gpt-image for this layer (not a Flow write)
+        if layer is not None and last.phase == SubmitPhase.ACCEPTED and last.error is not None and \
+                last.error.code == "invalid_artifact":
+            # NB3 drew the layer but it is not transparent: settle the 0-credit take, fall back to gpt-image
+            if self.ledger.entries().get(last.attempt_id, {}).get("state") in ("reserved", "unknown"):
+                self.ledger.settle(last.attempt_id, int(last.quoted_credits or 0), estimated=last.quoted_credits is None)
+            self.store.event(shot=sid, step=step, event="layer_not_transparent", layer=layer,
+                             attempt_id=last.attempt_id)
+            self._upd(sid, step, data={**self._get(sid, step).data, "layer_inflight": None})
+            return []
         return self._settle_receipt(sid, step, last, layer=layer)
 
     def _attempt(self, sid: str, step: str, layer: str | None = None) -> tuple[str, int]:
@@ -460,6 +486,19 @@ class EpisodeRunner:
         job = f"{sid}-{step}" + (f"-{layer}" if layer else "")
         return f"{job}-a{n}", n
 
+    @contextmanager
+    def _submit_slot(self, job_id: str, attempt_id: str) -> Iterator[None]:
+        """lane.submit(); a reservation whose submit never got the lane (paused, interrupted) is released."""
+        entered = False
+        try:
+            with self.lane.submit(job_id):
+                entered = True
+                yield
+        except BaseException:
+            if not entered and self.ledger.entries().get(attempt_id, {}).get("state") == "reserved":
+                self.ledger.release(attempt_id, "lane not entered")
+            raise
+
     def _ego_submit(self, sid: str, step: str, cp: CompiledPrompt, *, transparent: bool,
                     layer: str | None) -> SubmitReceipt:
         attempt_id, n = self._attempt(sid, step, layer)
@@ -467,11 +506,13 @@ class EpisodeRunner:
         output = out_dir / f"{attempt_id}.png"
         checkpoint = out_dir / f"{attempt_id}.flow.json"
         job_id = f"{sid}-{step}"
-        self.ledger.reserve(attempt_id, job_id, 0)
-        self._upd(sid, step, attempt=n, attempt_id=attempt_id, checkpoint=str(checkpoint), backend="ego_ui",
-                  phase=SubmitPhase.NOT_SENT.value, status="pending")
         self._check_paused()
-        with self.lane.submit(job_id):
+        self.ledger.reserve(attempt_id, job_id, 0)
+        extra = {"data": {**self._get(sid, step).data,
+                          "layer_inflight": {"entity": layer, "digest": cp.input_digest}}} if layer else {}
+        self._upd(sid, step, attempt=n, attempt_id=attempt_id, checkpoint=str(checkpoint), backend="ego_ui",
+                  phase=SubmitPhase.NOT_SENT.value, status="pending", **extra)
+        with self._submit_slot(job_id, attempt_id):
             try:
                 raw = self.ports.nb3.nb3_generate(
                     self.config.project_id, cp.text, output, aspect="16:9", resolution=self.keyframe_resolution,
@@ -509,40 +550,49 @@ class EpisodeRunner:
             raise NeedsUi("adapter returned needs_ui_action", details={"task": prepared.model_dump(mode="json")})
         quote = port.quote(prepared)
         amount = int(quote if quote is not None else route.estimated_cost.amount)
-        for retry in range(self.max_retries + 1):
-            attempt_id, n = self._attempt(sid, step, layer)
-            checkpoint = self._shot_dir(sid, step) / f"{attempt_id}.checkpoint.json"
-            try:
-                self.ledger.reserve(attempt_id, job_id, amount)
-            except BudgetExceeded as exc:
-                self._block(sid, step, f"budget: {exc}")
+        attempt_id, n = self._attempt(sid, step, layer)
+        checkpoint = self._shot_dir(sid, step) / f"{attempt_id}.checkpoint.json"
+        self._check_paused()  # before reserving: a paused lane must not strand a reservation
+        try:
+            self.ledger.reserve(attempt_id, job_id, amount)
+        except BudgetExceeded as exc:
+            self._block(sid, step, f"budget: {exc}")
+        kwargs: dict[str, Any] = {"max_credits": amount, "checkpoint": checkpoint}
+        if "attempt_id" in inspect.signature(port.submit).parameters:
+            kwargs["attempt_id"] = attempt_id
+        with self._submit_slot(job_id, attempt_id):
             self._upd(sid, step, attempt=n, attempt_id=attempt_id, checkpoint=str(checkpoint),
                       backend=port.name, model_id=route.model_id, phase=SubmitPhase.NOT_SENT.value,
-                      status="pending", data={**self._get(sid, step).data, "quoted": quote, "reserved": amount})
-            self._check_paused()
-            kwargs: dict[str, Any] = {"max_credits": amount, "checkpoint": checkpoint}
-            if "attempt_id" in inspect.signature(port.submit).parameters:
-                kwargs["attempt_id"] = attempt_id
-            with self.lane.submit(job_id):
-                try:
-                    raw = port.submit(prepared, **kwargs)
-                except Exception as exc:  # noqa: BLE001 — the checkpoint decides not_sent vs unknown
-                    sent = checkpoint.exists() and read_json(checkpoint).get("phase") not in ("not_sent", None)
-                    raw = {"phase": "unknown" if sent else "not_sent", "charged": "maybe" if sent else "no",
-                           "error": {"code": getattr(exc, "code", type(exc).__name__), "message": str(exc)},
-                           "next_action": "reconcile" if sent else "fix_input"}
-                receipt = from_mapping(job_id, attempt_id, raw, backend="upstream", op=op)
-                if receipt.attempt_id != attempt_id:
-                    receipt = receipt.model_copy(update={"attempt_id": attempt_id})
-                abnormal = looks_abnormal(receipt.model_dump(mode="json"))
-                self.lane.report(abnormal)  # inside the lane, before anyone else can submit
-            self._upd(sid, step, receipt=receipt.model_dump(mode="json"), phase=receipt.phase.value)
-            if receipt.phase == SubmitPhase.NOT_SENT:
-                self.ledger.release(attempt_id, receipt.error.code if receipt.error else "not_sent")
-                if abnormal and not wants_ui(receipt) and retry < self.max_retries:
-                    self.store.event(shot=sid, step=step, event="abnormal_retry", attempt_id=attempt_id)
-                    continue  # the lane waits out the backoff (or raises LanePaused)
-            return receipt
+                      status="pending", data={**self._get(sid, step).data, "quoted": quote, "reserved": amount,
+                                              "abnormal_hold": None})
+            try:
+                raw = port.submit(prepared, **kwargs)
+            except Exception as exc:  # noqa: BLE001 — the checkpoint decides not_sent vs unknown
+                sent = checkpoint.exists() and read_json(checkpoint).get("phase") not in ("not_sent", None)
+                raw = {"phase": "unknown" if sent else "not_sent", "charged": "maybe" if sent else "no",
+                       "error": {"code": getattr(exc, "code", type(exc).__name__), "message": str(exc)},
+                       "next_action": "reconcile" if sent else "fix_input"}
+            receipt = from_mapping(job_id, attempt_id, raw, backend="upstream", op=op)
+            if receipt.attempt_id != attempt_id:
+                receipt = receipt.model_copy(update={"attempt_id": attempt_id})
+            abnormal = looks_abnormal(receipt.model_dump(mode="json"))
+            self.lane.report(abnormal)  # inside the lane, before anyone else can submit
+        if receipt.phase == SubmitPhase.NOT_SENT and abnormal and checkpoint.exists():
+            # gflow's `charged: "no"` says Flow did not bill, not that no generation exists: R2 saw Flow show
+            # "unusual activity / not charged" and the take appear afterwards. The request left the machine
+            # (checkpoint written), so treat it as unknown: budget held, never resubmitted until a person (or a
+            # CU reconcile) has checked the project — `gflow-next reconcile ... --not-sent` releases it.
+            receipt = receipt.model_copy(update={
+                "phase": SubmitPhase.UNKNOWN, "charged": "maybe", "next_action": "reconcile",
+                "warnings": [*receipt.warnings, ("unusual-activity refusal after the request was sent: Flow may "
+                                                 "still create the take; check the project before resubmitting")]})
+            self._upd(sid, step, data={**self._get(sid, step).data, "abnormal_hold": True})
+            self.store.event(shot=sid, step=step, event="abnormal_held", attempt_id=attempt_id)
+        self._upd(sid, step, receipt=receipt.model_dump(mode="json"), phase=receipt.phase.value)
+        if receipt.phase == SubmitPhase.NOT_SENT:
+            self.ledger.release(attempt_id, receipt.error.code if receipt.error else "not_sent")
+            if abnormal:  # never resubmitted automatically: the lane backs off, a later resume retries
+                self.store.event(shot=sid, step=step, event="abnormal_not_retried", attempt_id=attempt_id)
         return receipt
 
     def _check_paused(self) -> None:
@@ -559,19 +609,23 @@ class EpisodeRunner:
                           details={"code": receipt.error.code if receipt.error else None})
         if receipt.phase == SubmitPhase.NOT_SENT:
             code = receipt.error.code if receipt.error else "not_sent"
-            self._block(sid, step, f"not sent ({code}): {receipt.error.message if receipt.error else ''}",
+            why = "Flow unusual-activity signal; not retried automatically, `resume` after the cooldown — " \
+                if looks_abnormal(receipt.model_dump(mode="json")) else ""
+            self._block(sid, step, f"{why}not sent ({code}): {receipt.error.message if receipt.error else ''}",
                         status="failed")
+        prior_task = self._get(sid, step).ui_task_id
         if receipt.phase in (SubmitPhase.UNKNOWN, SubmitPhase.SENDING):
             task = self.ledger.hold(key, receipt.error.code if receipt.error else "unknown")
             ui_task = self._publish_reconcile(sid, step, receipt)
             self._upd(sid, step, status="unknown", phase=SubmitPhase.UNKNOWN.value, reconcile_task=str(task),
-                      ui_task_id=ui_task, reason="submit outcome unknown: budget held, reconcile before any retry")
+                      ui_task_id=ui_task or prior_task,
+                      reason="submit outcome unknown: budget held, reconcile before any retry")
             raise StepStop("unknown")
-        # accepted (or completed): the provider took it -> settle the charge
+        # accepted (or completed): the provider took it. Settle only once the take is on disk; until then the
+        # reservation is held (unknown) so a manual reconcile can still correct the charge.
+        entry_state = self.ledger.entries().get(key, {}).get("state")
         charged = receipt.quoted_credits if receipt.quoted_credits is not None else \
             (self.ledger.entries().get(key, {}).get("amount") or 0)
-        if self.ledger.entries().get(key, {}).get("state") in ("reserved", "unknown"):
-            self.ledger.settle(key, charged, estimated=receipt.charged != "yes" or receipt.quoted_credits is None)
         outputs = [Path(p) for p in receipt.outputs]
         if fetch and receipt.backend == "upstream" and self.ports.generation is not None:
             try:
@@ -581,11 +635,16 @@ class EpisodeRunner:
                 outputs = []
                 receipt.warnings.append(f"fetch: {exc}")
         if not outputs or not all(p.is_file() for p in outputs):
+            task_file = None
+            if entry_state in ("reserved", "unknown"):
+                task_file = str(self.ledger.hold(key, "accepted without artifact"))
             task = self._publish_reconcile(sid, step, receipt)
-            self._upd(sid, step, status="unknown", phase=SubmitPhase.ACCEPTED.value, ui_task_id=task,
-                      credits=charged, media_ids=receipt.media_ids,
+            self._upd(sid, step, status="unknown", phase=SubmitPhase.ACCEPTED.value, ui_task_id=task or prior_task,
+                      media_ids=receipt.media_ids, reconcile_task=task_file or self._get(sid, step).reconcile_task,
                       reason="accepted but the artifact is not on disk: reconcile/fetch it")
             raise StepStop("accepted without artifact")
+        if entry_state in ("reserved", "unknown"):
+            self.ledger.settle(key, charged, estimated=receipt.charged != "yes" or receipt.quoted_credits is None)
         if layer is None:
             self._upd(sid, step, status="done", phase=SubmitPhase.COMPLETED.value, outputs=[str(p) for p in outputs],
                       sha256=sha256_file(outputs[0]), media_ids=receipt.media_ids, credits=charged, reason=None)
@@ -601,9 +660,16 @@ class EpisodeRunner:
         task_id = f"{sid}-{step}-ui{st.attempt + 1}" if intent != "reconcile" else f"{st.attempt_id}-reconcile"
         ui_files = []
         for f in files:
+            if not Path(f).is_file():
+                raise ValueError(f"UI task input is missing: {f}")
+            sha = sha256_file(Path(f))
             rel = _rel(f, self.root)
-            if rel and Path(f).is_file():
-                ui_files.append(UiFile(relative_path=rel, sha256=sha256_file(f), role="reference"))
+            if rel is None:  # outside the CU asset root (e.g. the card library): stage a content-addressed copy
+                staged = self.store.dir / "ui_inputs" / f"{sha[:24]}{Path(f).suffix.lower()}"
+                if not staged.is_file() or sha256_file(staged) != sha:
+                    atomic_copy_file(Path(f), staged)
+                rel = _rel(staged, self.root)
+            ui_files.append(UiFile(relative_path=rel, sha256=sha, role="reference"))
         submit = intent == "execute"
         actions = (["inspect", "screenshot", "upload", "bind_reference", "set_settings", "submit"] if submit
                    else ["inspect", "screenshot"])
@@ -641,9 +707,14 @@ class EpisodeRunner:
             self.ledger.reserve(task_id, f"{sid}-{step}", amount)
         except BudgetExceeded as be:
             self._block(sid, step, f"budget: {be}")
-        published = self._publish_ui(sid, step, reason="selector_drift" if exc.details.get("code") else
-                                     "capability_discovery", intent="execute", phase="not_sent", files=files,
-                                     prompt=prompt, settings=settings, max_credits=amount)
+        try:
+            published = self._publish_ui(sid, step, reason="selector_drift" if exc.details.get("code") else
+                                         "capability_discovery", intent="execute", phase="not_sent", files=files,
+                                         prompt=prompt, settings=settings, max_credits=amount)
+        except BaseException:
+            if self.ledger.entries().get(task_id, {}).get("state") == "reserved":
+                self.ledger.release(task_id, "UI task not published")
+            raise
         self._upd(sid, step, status="waiting_ui", ui_task_id=published, attempt=st.attempt + 1,
                   attempt_id=published, backend="computer_use", reason=f"needs UI: {exc.reason}")
         raise StepStop("waiting_ui")
@@ -659,11 +730,15 @@ class EpisodeRunner:
         entry = self.ledger.entries().get(key)
         if result.status == "completed" and result.artifacts:
             paths = [self.root / a.relative_path for a in result.artifacts]
+            # no quote in the result: count the reservation, never 0 (an unpriced take must not free budget)
+            charged = result.quote_credits if result.quote_credits is not None else \
+                int((entry or {}).get("amount") or 0)
             if entry and entry["state"] in ("reserved", "unknown"):
-                self.ledger.settle(key, result.quote_credits or 0, estimated=result.charge_state != "confirmed")
+                self.ledger.settle(key, charged,
+                                   estimated=result.charge_state != "confirmed" or result.quote_credits is None)
             media = [e.remote_id for e in result.effects if e.remote_id]
             self._upd(sid, step, status="done", phase=SubmitPhase.COMPLETED.value, outputs=[str(p) for p in paths],
-                      sha256=sha256_file(paths[0]), media_ids=media, credits=result.quote_credits, reason=None)
+                      sha256=sha256_file(paths[0]), media_ids=media, credits=charged, reason=None)
             return True
         if result.status == "failed_safe":
             if entry and entry["state"] == "reserved":
@@ -678,16 +753,25 @@ class EpisodeRunner:
     def _reconcile(self, sid: str, step: str, st: StepState) -> None:
         """Re-check an unknown attempt offline (checkpoint / CU result). Never resubmits."""
         key = st.attempt_id or ""
+        layer = (st.data.get("layer_inflight") or {}) if step == "keyframe" else {}
         if st.ui_task_id:
             result = self.queue.collect(st.ui_task_id)
             if result is not None and result.status == "completed" and result.artifacts:
                 paths = [self.root / a.relative_path for a in result.artifacts]
-                if self.ledger.entries().get(key, {}).get("state") in ("reserved", "unknown"):
-                    self.ledger.settle(key, result.quote_credits if result.quote_credits is not None else
-                                       self.ledger.entries()[key]["amount"], estimated=True)
+                entry = self.ledger.entries().get(key, {})
+                charged = result.quote_credits if result.quote_credits is not None else int(entry.get("amount") or 0)
+                if entry.get("state") in ("reserved", "unknown"):
+                    self.ledger.settle(key, charged, estimated=True)
+                if layer.get("entity"):
+                    self._layer_recovered(sid, layer, paths[0], "computer_use")
+                    return
+                media = [e.remote_id for e in result.effects if e.remote_id] or st.media_ids
                 self._upd(sid, step, status="done", phase=SubmitPhase.COMPLETED.value,
-                          outputs=[str(p) for p in paths], sha256=sha256_file(paths[0]), reason=None)
+                          outputs=[str(p) for p in paths], sha256=sha256_file(paths[0]), media_ids=media,
+                          credits=charged, reason=None)
                 return
+        if st.data.get("abnormal_hold"):
+            return  # only a CU result (above) or `gflow-next reconcile` settles an unusual-activity refusal
         if st.backend == "ego_ui" or not st.checkpoint or self.ports.generation is None:
             ck = Path(st.checkpoint) if st.checkpoint else None
             seen = read_json(ck).get("phase") if ck and ck.exists() else None
@@ -700,6 +784,9 @@ class EpisodeRunner:
             elif seen == "completed" and output is not None and output.is_file():
                 if open_entry:
                     self.ledger.settle(key, 0)
+                if layer.get("entity"):
+                    self._layer_recovered(sid, layer, output, "ego_ui")
+                    return
                 self._upd(sid, step, status="done", phase=SubmitPhase.COMPLETED.value, outputs=[str(output)],
                           sha256=sha256_file(output), reason=None)
             return
@@ -715,6 +802,18 @@ class EpisodeRunner:
                 self._settle_receipt(sid, step, receipt)
             except StepStop:
                 pass
+
+    def _layer_recovered(self, sid: str, layer: Mapping[str, Any], path: Path, backend: str) -> None:
+        """A reconciled layer take: record it as that layer only; the step goes back to pending so the
+        remaining layers and the composite still run (never mark the whole keyframe done with one layer)."""
+        with self.store.edit() as state:
+            st = state.shots[sid].step("keyframe")
+            layers = dict(st.data.get("layers") or {})
+            layers[layer["entity"]] = {"path": str(path), "sha256": sha256_file(path), "digest": layer.get("digest"),
+                                       "backend": backend}
+            st.data = {**st.data, "layers": layers, "layer_inflight": None}
+            st.status, st.phase, st.reason = "pending", None, f"layer {layer['entity']} reconciled"
+            st.updated_at = now()
 
     def _reset(self, sid: str, step: str, why: str) -> None:
         with self.store.edit() as state:
@@ -732,23 +831,35 @@ class EpisodeRunner:
             out.append(Layout(ent, x=(i + 1) / (n + 1), y=0.92, scale=0.18 if prop else 0.28))
         return out
 
-    def _layered_keyframe(self, sid: str, shot: ShotSpec) -> None:
-        from ..compose import Layer, compose_to_png
-
+    def _layer_plate(self, shot: ShotSpec) -> Path | None:
         scene = self.lib.sets.get(shot.set_id)
         setup = scene.setups.get(shot.setup) if scene else None
         plate = self.lib.resolve_ref("set", shot.set_id, setup.plate) if setup else None
-        if plate is None or not plate.is_file():
-            self._block(sid, "keyframe", f"layered keyframe needs the {shot.set_id}/{shot.setup} plate")
-        jobs: list[tuple[str, CompiledPrompt, CompiledPrompt | None]] = []
+        return plate if plate is not None and plate.is_file() else None
+
+    def _layer_jobs(self, shot: ShotSpec, plate: Path | None) -> list[tuple[str, CompiledPrompt, CompiledPrompt]]:
+        """(entity, NB3 layer prompt, gpt-image layer prompt) per cast member and prop in frame.
+
+        The gpt-image prompt carries the set plate as its style reference (an approved image of this episode)."""
+        style = {"style_ref": str(plate)} if plate is not None else {}
+        jobs: list[tuple[str, CompiledPrompt, CompiledPrompt]] = []
         for c in shot.cast:
             opts = {"entity": c.id, "pose": c.action, "expression": c.expression}
             jobs.append((c.id, self.compile("nb3_layer_character", shot, **opts),
-                         self.compile("gptimage_layer", shot, **opts)))
+                         self.compile("gptimage_layer", shot, **opts, **style)))
         for p in shot.props_in_frame:
             nb3 = self.compile("nb3_layer_prop", shot, entity=f"prop:{p.id}", state=p.state)
-            gpt = self.compile("gptimage_layer", shot, entity=f"prop:{p.id}", state=p.state)
+            gpt = self.compile("gptimage_layer", shot, entity=f"prop:{p.id}", state=p.state, **style)
             jobs.append((f"prop:{p.id}", nb3, gpt))
+        return jobs
+
+    def _layered_keyframe(self, sid: str, shot: ShotSpec) -> None:
+        from ..compose import Layer, compose_to_png
+
+        plate = self._layer_plate(shot)
+        if plate is None:
+            self._block(sid, "keyframe", f"layered keyframe needs the {shot.set_id}/{shot.setup} plate")
+        jobs = self._layer_jobs(shot, plate)
         for ent, nb3, _gpt in jobs:
             self._write_prompt(sid, "keyframe", nb3, name=f"layer-{ent.replace(':', '_')}")
             self._lint_gate(sid, "keyframe", nb3, label=ent)
@@ -766,15 +877,16 @@ class EpisodeRunner:
         layers_done: dict[str, Any] = dict(self._get(sid, "keyframe").data.get("layers") or {})
         for ent, nb3, gpt in jobs:
             done = layers_done.get(ent)
-            if done and done.get("digest") == nb3.input_digest and Path(done["path"]).is_file():
+            if done and done.get("digest") in (nb3.input_digest, gpt.input_digest) and Path(done["path"]).is_file():
                 continue
             paths = self._generate_still(sid, "keyframe", nb3, None, transparent=True, layer=ent)
-            backend = "ego_ui"
+            backend, layer_digest = "ego_ui", nb3.input_digest
             if not paths:
-                paths, backend = self._external_layer(sid, gpt, ent), "codex_gptimage"
-            layers_done[ent] = {"path": str(paths[0]), "sha256": sha256_file(paths[0]), "digest": nb3.input_digest,
+                paths, backend, layer_digest = self._external_layer(sid, gpt, ent), "codex_gptimage", gpt.input_digest
+            layers_done[ent] = {"path": str(paths[0]), "sha256": sha256_file(paths[0]), "digest": layer_digest,
                                 "backend": backend}
-            self._upd(sid, "keyframe", data={**self._get(sid, "keyframe").data, "layers": layers_done})
+            self._upd(sid, "keyframe", data={**self._get(sid, "keyframe").data, "layers": layers_done,
+                                             "layer_inflight": None})
         out = self._shot_dir(sid, "keyframe") / f"composite-{dg[:12]}.png"
         if not out.exists():
             compose_to_png(plate, [Layer(Path(layers_done[lay.entity]["path"]), lay.x, lay.y, lay.scale)
@@ -782,12 +894,20 @@ class EpisodeRunner:
         self._upd(sid, "keyframe", status="done", digest=dg, outputs=[str(out)], sha256=sha256_file(out),
                   backend="compose", reason=None)
 
+    @staticmethod
+    def _new_dir(base: Path) -> Path:
+        """`base-1`, `base-2`, ...: providers never overwrite an earlier take (redo after reject/edit)."""
+        i = 1
+        while (cand := base.with_name(f"{base.name}-{i}")).exists():
+            i += 1
+        return cand
+
     def _external_layer(self, sid: str, cp: CompiledPrompt | None, ent: str) -> list[Path]:
         provider = self.ports.external_image
         if provider is None or cp is None:
             self._block(sid, "keyframe", f"layer {ent}: NB3 transparent unavailable and no gpt-image provider")
         self._lint_gate(sid, "keyframe", cp, label=f"{ent} (gpt-image)")
-        out_dir = self._shot_dir(sid, "keyframe") / f"gptimage-{ent.replace(':', '_')}"
+        out_dir = self._new_dir(self._shot_dir(sid, "keyframe") / f"gptimage-{ent.replace(':', '_')}")
         paths = provider.generate(cp, out_dir, transparent=True, max_usd_micros=0)
         if not paths:
             self._block(sid, "keyframe", f"layer {ent}: gpt-image returned nothing", status="failed")
@@ -797,7 +917,7 @@ class EpisodeRunner:
         provider = self.ports.external_image
         if provider is None:
             self._block(sid, "keyframe", "route wants gpt-image but no external image provider is configured")
-        paths = provider.generate(cp, self._shot_dir(sid, "keyframe") / "gptimage", transparent=False,
+        paths = provider.generate(cp, self._new_dir(self._shot_dir(sid, "keyframe") / "gptimage"), transparent=False,
                                   max_usd_micros=0)
         if not paths:
             self._block(sid, "keyframe", "gpt-image returned nothing", status="failed")
@@ -850,18 +970,45 @@ class EpisodeRunner:
                   data={"route": route.model_dump(mode="json"), "target": target, "duration": duration})
         settings = {"model": route.model_id, "duration_s": duration, "resolution": route.settings.resolution,
                     "aspect": route.settings.aspect, "mode": route.settings.mode}
+        frame = self._i2v_frame(sid, Path(kf.outputs[0]))
         try:
             if route.backend == "computer_use":
                 raise NeedsUi("route needs the Flow UI")
             receipt = self._port_submit(sid, "video", route, {
-                "prompt": cp.text, "initial_frame": kf.outputs[0], "duration": duration,
+                "prompt": cp.text, "initial_frame": str(frame), "duration": duration,
                 "out_dir": str(self._shot_dir(sid, "video") / "gflow"), "project_id": self.config.project_id,
             }, op="video")
             self._settle_receipt(sid, "video", receipt)
         except NeedsUi as exc:
-            self._needs_ui(sid, "video", exc, files=[Path(kf.outputs[0])], prompt=prompt_file, settings=settings,
+            self._needs_ui(sid, "video", exc, files=[frame], prompt=prompt_file, settings=settings,
                            amount=route.estimated_cost.amount)
         return self._get(sid, "video")
+
+    def _i2v_frame(self, sid: str, src: Path) -> Path:
+        """The first frame Flow accepts: <= 1920x1080 and < 1 MB (Flow #719 refuses 2K NB3 keyframes).
+
+        The approved original stays the keyframe of record; the derived JPEG is content-addressed."""
+        from PIL import Image
+
+        if src.stat().st_size < I2V_MAX_BYTES:
+            with Image.open(src) as im:
+                if im.width <= I2V_MAX_SIZE[0] and im.height <= I2V_MAX_SIZE[1]:
+                    return src
+        out = self._shot_dir(sid, "video") / f"i2v-{sha256_file(src)[:16]}.jpg"
+        if out.is_file():
+            return out
+        with Image.open(src) as im:
+            rgb = im.convert("RGB")
+        rgb.thumbnail(I2V_MAX_SIZE, Image.Resampling.LANCZOS)
+        data = b""
+        for quality in (92, 85, 78, 70, 60, 50, 40):
+            buf = io.BytesIO()
+            rgb.save(buf, format="JPEG", quality=quality, optimize=True)
+            data = buf.getvalue()
+            if len(data) < I2V_MAX_BYTES:
+                break
+        atomic_write_bytes(out, data)
+        return out
 
     # ------------------------------------------------------------------ upscale
     def _step_upscale(self, sid: str, shot: ShotSpec, video: StepState) -> None:
@@ -876,7 +1023,10 @@ class EpisodeRunner:
         st = self._get(sid, "upscale")
         if st.status == "unknown":
             self._reconcile(sid, "upscale", st)
-            if self._get(sid, "upscale").status != "pending":
+            status = self._get(sid, "upscale").status
+            if status == "done":
+                return
+            if status != "pending":
                 raise StepStop("upscale outcome unknown")
         if not video.media_ids:
             self._block(sid, "upscale", "the video take has no Flow media id to upscale")
@@ -920,14 +1070,19 @@ class EpisodeRunner:
             raise ValueError(f"--reuse-from: run {src_id} has no state")
         src_state = src.load()
         approved: dict[str, str] = {}
+        rejected = {(r.get("shot"), r.get("sha256")) for r in
+                    (read_json(self.store.review_dir / "reject.json").get("rejected", [])
+                     if (self.store.review_dir / "reject.json").exists() else [])}
         with self.store.edit() as state:
             for sid, sh in state.shots.items():
                 other = src_state.shots.get(sid)
                 kf = sh.step("keyframe")
-                if other is None or kf.status == "done":
+                # only a keyframe this run never touched: a reset (review reject, inputs changed, reconcile)
+                # leaves history, and a take that was rejected here is never brought back on resume
+                if other is None or kf.status != "pending" or kf.history or kf.attempt:
                     continue
                 okf = other.step("keyframe")
-                if okf.status != "done" or not _files_exist(okf.outputs):
+                if okf.status != "done" or not _files_exist(okf.outputs) or (sid, okf.sha256) in rejected:
                     continue
                 if not (other.step("qa").status in ("done", "skipped") or
                         is_approved(src.review_dir, sid, okf.sha256)):
@@ -935,7 +1090,7 @@ class EpisodeRunner:
                 dst_dir = self.store.shot_dir(sid) / "keyframe"
                 dst_dir.mkdir(parents=True, exist_ok=True)
                 dst = dst_dir / f"from-{src_id}{Path(okf.outputs[0]).suffix}"
-                shutil.copyfile(okf.outputs[0], dst)
+                atomic_copy_file(Path(okf.outputs[0]), dst)
                 sh.steps["keyframe"] = okf.model_copy(update={"outputs": [str(dst)], "history": [
                     *okf.history, {"at": now(), "event": "reused_from", "run": src_id}]})
                 if other.step("qa").status != "skipped" and okf.sha256:
@@ -1008,7 +1163,13 @@ def dry_run(root: Path, config: RunConfig, *, registry: Any = None) -> dict[str,
                                "video": v.model_id, "duration": v.settings.duration_s, "blocked": []}
         if validation.get(sid):
             row["blocked"] += validation[sid]
-        if shot.keyframe.mode != "reuse" and not EpisodeRunner._layered(shot):
+        if EpisodeRunner._layered(shot):
+            plate = runner._layer_plate(shot)
+            if plate is None:
+                row["blocked"].append(f"layered keyframe needs the {shot.set_id}/{shot.setup} plate")
+            for ent, nb3, _gpt in runner._layer_jobs(shot, plate):
+                row["blocked"] += [f"keyframe layer {ent} {x.rule_id}" for x in (nb3.lint.errors() if nb3.lint else [])]
+        elif shot.keyframe.mode != "reuse":
             target = "gptimage_keyframe" if (kf.model_id or "").startswith(KEYFRAME_EXTERNAL) else "nb3_keyframe"
             cp = runner.compile(target, shot)
             row["keyframe_lint"] = cp.lint.score if cp.lint else None

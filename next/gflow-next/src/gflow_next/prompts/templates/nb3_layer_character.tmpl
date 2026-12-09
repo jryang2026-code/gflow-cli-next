@@ -1,8 +1,9 @@
-{{!-- Layered character asset. Flow/NB3 via gflow has no alpha output (UNVERIFIED in gflow 0.116): generate on a flat key colour and matte locally.
-     key colour = style.chroma_key_hex; lint L-KEY checks it is absent from the character palette (Ben is yellow/orange → magenta #FF00FF; the pail ribbon is green → never use green key for it). --}}
+{{!-- Layered character asset. NB3 in Flow returns a real RGBA PNG when the prompt asks for a true alpha channel
+     with no white background and no checkerboard (R2 measured 2026-12: 1024x1024 RGBA, corners alpha 0, 0 credits);
+     the runner calls it with transparent=True and falls back to gpt-image when the download has no alpha. --}}
 {{#refs}}Image {{n}} is {{label}} — use it only for {{use_only_for}}. {{/refs}}
 A single character asset for animation compositing: {{canonical_descriptor}}, shown {{view_words}}, {{pose}}, {{expression}}. The whole character is in frame with generous empty margin on all sides, nothing cropped.
 {{#locks}}{{phrase}}. {{/locks}}
 {{style.medium_descriptor}} {{style.line_descriptor}}
-The background is one perfectly flat, even, solid {{key_colour_name}} ({{style.chroma_key_hex}}) colour with no paper texture, no gradient, no floor and no horizon. The character casts no shadow and has no outline glow; the paper texture appears only inside the character.
-Exactly one character, alone. Avoid: other characters, props, ground, text, watermark, {{key_colour_name}} anywhere on the character.
+Transparent background: a real alpha channel around the character, with no white background, no checkerboard pattern, no paper texture, no floor and no horizon. The character casts no shadow and has no outline glow; the paper texture appears only inside the character.
+Exactly one character, alone. Avoid: other characters, props, ground, text, watermark.

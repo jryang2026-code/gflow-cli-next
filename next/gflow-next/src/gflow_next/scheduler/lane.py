@@ -12,6 +12,7 @@ Local preparation (compile, lint, compose, contact sheets) never takes the lane.
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from collections.abc import Callable, Iterator, Mapping
@@ -30,16 +31,53 @@ ABNORMAL = re.compile(
 )
 
 
+#: Text fields of a receipt (top level, `error`, `error.details`, `raw`) that may carry the signal.
+_SIGNAL_KEYS = ("code", "message", "title", "detail", "stderr_tail", "stderr", "remediation_hint",
+                "failure_reasons", "generation_status", "observations")
+_FLAG_KEYS = ("abnormal_activity", "unusual_activity")
+
+LANE_ENV = "GFLOW_NEXT_LANE_FILE"
+LANE_FILE = Path(".gflow-next") / "flow_lane.json"
+
+
+def _texts(obj: Mapping[str, Any]) -> Iterator[str]:
+    for key in _SIGNAL_KEYS:
+        value = obj.get(key)
+        if isinstance(value, (list, tuple)):
+            yield from (str(v) for v in value)
+        elif value is not None:
+            yield str(value)
+
+
 def looks_abnormal(receipt: Mapping[str, Any] | None) -> bool:
-    """True when a receipt carries Flow's risk-control / throttling signal."""
+    """True when a receipt carries Flow's risk-control / throttling signal.
+
+    Checks the receipt, its `error`, `error.details` (gflow's stderr tail, title, failure reasons,
+    remediation hint) and `raw`, plus an explicit `abnormal_activity: true` flag at any of those levels.
+    """
     if not receipt:
         return False
-    err = receipt.get("error") or {}
-    parts = [str(receipt.get("code") or ""), str(receipt.get("message") or ""),
-             *(str(w) for w in receipt.get("warnings") or [])]
-    if isinstance(err, Mapping):
-        parts += [str(err.get("code") or ""), str(err.get("message") or "")]
+    levels: list[Mapping[str, Any]] = [receipt]
+    for key in ("error", "raw"):
+        if isinstance(receipt.get(key), Mapping):
+            levels.append(receipt[key])
+    err = receipt.get("error")
+    if isinstance(err, Mapping) and isinstance(err.get("details"), Mapping):
+        levels.append(err["details"])
+    parts: list[str] = [str(w) for w in receipt.get("warnings") or []]
+    for level in levels:
+        if any(level.get(flag) is True for flag in _FLAG_KEYS):
+            return True
+        parts += _texts(level)
     return bool(ABNORMAL.search(" ".join(parts)))
+
+
+def lane_path(root: Path | str | None = None) -> Path:
+    """The lane file every Flow writer shares: $GFLOW_NEXT_LANE_FILE, else <root>/.gflow-next/flow_lane.json."""
+    env = os.environ.get(LANE_ENV)
+    if env:
+        return Path(env).expanduser()
+    return Path(root if root is not None else ".").expanduser().resolve() / LANE_FILE
 
 
 class LanePaused(Exception):
@@ -121,3 +159,18 @@ class FlowLane:
                 data["abnormal_streak"] = 0
             self._write(data)
             return data
+
+
+def acquire_lane(root: Path | str | None = None, **kw: Any) -> FlowLane:
+    """The account's FlowLane for a working directory (CLI entry point; see `lane_path`).
+
+    Every command that writes to Flow (run/resume, sync push, ego nb3, cu sending) must go through it:
+
+        lane = acquire_lane(root)
+        with lane.submit(job_id):      # generation: paused check + spacing + last_submit_at
+            receipt = ...
+            lane.report(looks_abnormal(receipt))
+        with lane.write():             # upload / entity save: paused check, exclusive, no spacing
+            ...
+    """
+    return FlowLane(lane_path(root), **kw)

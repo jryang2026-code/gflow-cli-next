@@ -44,3 +44,26 @@ def file_lock(path: Path) -> Iterator[None]:
             finally:
                 depths[key] = 0
                 fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+class LockBusy(RuntimeError):
+    """Another process (or another runner in this one) holds the lock."""
+
+
+@contextmanager
+def exclusive_or_fail(path: Path, what: str = "lock") -> Iterator[None]:
+    """Non-blocking exclusive flock on its own file description: fails fast instead of waiting.
+
+    Unlike `file_lock` it is not re-entrant: a second acquire, even from this process, raises LockBusy.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise LockBusy(f"{what} is held by another process ({path})") from exc
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)

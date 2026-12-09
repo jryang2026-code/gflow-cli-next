@@ -122,7 +122,7 @@ def fmt_t(t: float) -> str:
 
 
 def fmt_ts(t: float) -> str:
-    s = round(t)
+    s = int(float(t) + 0.5)  # half-up (not banker's): one boundary always maps to one second
     return f"{s // 60:02d}:{s % 60:02d}"
 
 
@@ -181,6 +181,11 @@ class Compiler:
             ctx, refs = self._edit_ctx(opts, warnings)
         tmpl = template_text(spec["template"])
         text = normalise(render(tmpl, ctx))
+        if tid == "veo" and len(text) > spec["length"][1] and any(b["continuity_repeat"] for b in ctx["beats"]):
+            # too long to repeat continuity in every segment: keep the single Continuity line (R4 length cap wins)
+            ctx["beats"] = [{**b, "continuity_repeat": ""} for b in ctx["beats"]]
+            warnings.append("veo: per-segment continuity dropped to stay within the length target")
+            text = normalise(render(tmpl, ctx))
         style_digest = self.lib.style_digest()
         inputs = {
             "compiler": COMPILER_VERSION, "target": tid, "template": digest(tmpl), "style": style_digest,
@@ -196,8 +201,20 @@ class Compiler:
         if run_lint:
             from .lint import LintContext, lint
 
-            compiled.lint = lint(text, LintContext.for_compiled(compiled, shot, self.lib, ctx))
+            lint_shot = self._layer_shot(shot, opts.entity) if kind.startswith("layer") else shot
+            compiled.lint = lint(text, LintContext.for_compiled(compiled, lint_shot, self.lib, ctx))
         return compiled
+
+    @staticmethod
+    def _layer_shot(shot: ShotSpec | None, entity: str | None) -> ShotSpec | None:
+        """A layer shows one card: lint it against a shot that holds only that card (not the whole cast)."""
+        if shot is None or not entity:
+            return shot
+        return shot.model_copy(update={
+            "cast": [c for c in shot.cast if c.id == entity],
+            "props_in_frame": [p for p in shot.props_in_frame if entity in (p.id, f"prop:{p.id}")],
+            "props_offscreen": [],
+        })
 
     # ---------------------------------------------------------------- shared pieces
     def _char(self, cid: str, used: dict[str, str]) -> CharacterCard:
@@ -456,22 +473,25 @@ class Compiler:
         focus_name = focus.name if focus else "the centre of the frame"
         continuity_sentences = []
         repeat_bits = []
+        crowded = len(chars) > 3  # i2v: the first frame shows who is who; names keep a crowd under the length cap
         for char in chars:
-            invs = [strip_parens(i.phrase) for i in char.invariants if i.inject_when in VIDEO_TRIGGERS]
-            counts = [p for i, p in zip(char.invariants, invs, strict=False) if i.feature == "count"]
-            others = [p for p in invs if p not in counts]
+            label = char.name if crowded else char.short_descriptor
+            video_invs = [i for i in char.invariants if i.inject_when in VIDEO_TRIGGERS]
+            counts = [strip_parens(i.phrase) for i in video_invs if i.feature == "count"]
+            others = [strip_parens(i.phrase) for i in video_invs if i.feature != "count"]
             if char.count > 1 or counts:
-                lead = sentence(counts[0]).rstrip(".") if counts else cap(char.short_descriptor)
-                s = f"{lead}: {char.short_descriptor}." if counts else f"{lead}."
+                lead = sentence(counts[0]).rstrip(".") if counts else cap(label)
+                s = f"{lead}: {label}." if counts else f"{lead}."
                 if others:
                     s = s.rstrip(".") + f"; they keep {names_list(others)}."
             else:
-                comma = "," if "," in char.short_descriptor else ""
-                s = f"{cap(char.short_descriptor)}{comma} keeps {names_list(others)}." if others else \
-                    f"{cap(char.short_descriptor)}."
+                comma = "," if "," in label else ""
+                s = f"{cap(label)}{comma} keeps {names_list(others)}." if others else f"{cap(label)}."
             continuity_sentences.append({"continuity_sentence": s})
-            short_name = char.name
-            repeat_bits.append(f"{cap(short_name)} keeps {names_list(others)}." if others else "")
+            if counts:  # a group: the per-segment reminder must keep the head count (Veo repeats continuity)
+                repeat_bits.append(sentence(counts[0]) + (f" They keep {names_list(others)}." if others else ""))
+            else:
+                repeat_bits.append(f"{cap(char.name)} keeps {names_list(others)}." if others else "")
         props_ctx, prop_cards = [], []
         for p in shot.props_in_frame:
             prop = self._prop(p.id, used)
@@ -480,13 +500,12 @@ class Compiler:
             role = p.role if p.role != "static" else prop.behaviour_in_video
             if role == "static":
                 where = position if re.match(r"^(at|on|in|by|near|under|beside|hanging)\b", position) else \
-                    (f"at the {position}" if position else "its place")
+                    (f"at the {position}" if position else "in its place")
                 if prop.count_policy == "exactly_n" and (prop.count or 0) > 1:
                     clause = f"There are exactly {number_word(prop.count or 0)} {prop.name}; they stay exactly where they are."
                 else:
                     clause = (f"The {prop.name} is the only {head_noun(prop.name)} in the scene; it stays exactly "
                               f"where it is {where}, same size, the whole time.")
-                repeat_bits.append(f"The {prop.name} stays where it is.")
             else:
                 n = number_word(prop.count or 1)
                 clause = f"Exactly {n} {strip_parens(re.sub(COUNT_LEAD, '', prop.name).strip())}."
@@ -508,8 +527,9 @@ class Compiler:
         for i, b in enumerate(shot.beats):
             lead = ""
             if is_veo:
-                lead = (f"{cap(camera_sentence)}, {SHOT_SIZE_WORDS[shot.shot_size]}: " if i == 0 else
-                        (f"{cap(b.camera.rstrip('.'))}: " if b.camera else ""))
+                size = SHOT_SIZE_WORDS[shot.shot_size]
+                first = cap(camera_sentence) if size in camera_sentence else f"{cap(camera_sentence)}, {size}"
+                lead = (f"{first}: " if i == 0 else (f"{cap(b.camera.rstrip('.'))}: " if b.camera else ""))
             beats.append({
                 "t0": fmt_t(b.t0), "t1": fmt_t(b.t1), "ts0": fmt_ts(b.t0), "ts1": fmt_ts(b.t1),
                 "action": (sentence(b.action.rstrip(" ;,")).rstrip(".") + "; " + b.camera.rstrip(".") + "."
@@ -554,8 +574,8 @@ class Compiler:
                       self.style.video_style_anchor or "Keep the look of the first frame.",
                       "motion_descriptor": self._motion_descriptor(shot)},
             "dialogue_policy": self.style.dialogue_policy,
-            "ambience": shot.ambience or DEFAULT_AMBIENCE,
-            "sfx": shot.sfx,
+            "ambience": (shot.ambience or DEFAULT_AMBIENCE).rstrip(" .;,"),
+            "sfx": shot.sfx.rstrip(" .;,") if shot.sfx else None,
             "lines": lines,
             "avoid_list": self._avoid(triggered, extra),
             "duration": shot.duration,
@@ -583,6 +603,8 @@ class Compiler:
         used[f"{ekind}:{card.id}"] = self.lib.card_digest(ekind, card.id)
         key_hex = self.style.chroma_key_hex or "#FF00FF"
         refs: list[RefUse] = []
+        if tid.startswith("gptimage") and not opts.style_ref:
+            warnings.append("gpt-image layer without a style reference: style may drift from NB3 (registry)")
         base = {
             "style": self.style.model_dump(mode="json"), "key_colour_name": key_name(key_hex),
             "view_words": opts.view or "in a three-quarter view from the front-left",
@@ -631,6 +653,11 @@ class Compiler:
                    "fixed_props_visible": fixed, "shot_size_words": "wide shot", "angle_words": "at eye level",
                    "staging_area": opts.extra.get("staging_area", "the middle of the frame"),
                    "light": self._light(card, shot)}
+        if opts.style_ref and tid.startswith("gptimage"):
+            refs.append(RefUse(n=len(refs) + 1, source="path", role="style", path=opts.style_ref,
+                               label="an approved image from this episode",
+                               use_only_for="the drawing style, line quality and paper texture"))
+        ctx["entity_kind"] = expected
         ctx["refs"] = [{"n": r.n, "label": r.label, "use_only_for": r.use_only_for} for r in refs]
         return ctx, refs
 

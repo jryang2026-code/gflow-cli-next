@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -43,7 +44,7 @@ from ..contracts.common import ErrorEnvelope
 from ..contracts.jobs import RoutePlan
 from ..contracts.lifecycle import SubmitPhase, check_transition
 from ..contracts.receipts import SubmitReceipt
-from ..jsonio import atomic_write_json, digest, read_json
+from ..jsonio import atomic_copy_file, atomic_write_json, digest, read_json
 from ..observability import NullRecorder, TimingRecorder
 
 GFLOW_BIN = "gflow"  # resolved on PATH; override with GFLOW_NEXT_GFLOW_BIN or UpstreamAdapter(gflow_bin=...)
@@ -170,10 +171,15 @@ def interpret(op: str, exit_code: int | None, stdout: str, *, timed_out: bool = 
     err = payload.get("error")
     if isinstance(err, dict):
         charged = err.get("charged") if err.get("charged") in ("no", "maybe", "yes") else "maybe"
-        ids = [str(x) for x in (err.get("completed_media_ids") or [])]
-        if err.get("operation_id") and not ids:
-            ids = [str(err["operation_id"])]
-        if charged == "no":
+        # gflow (#1201): `completed_media_ids` is set only with evidence Flow accepted media, so it wins over
+        # everything; `charged: "no"` means Flow neither billed nor created a generation (a refused submit,
+        # e.g. an unusual-activity refusal with no generation record, is "no"; one that may have been
+        # accepted is "maybe"); `operation_id` may be a local job id, so it proves nothing on its own.
+        completed = [str(x) for x in (err.get("completed_media_ids") or [])]
+        ids = completed or ([str(err["operation_id"])] if err.get("operation_id") and charged != "no" else [])
+        if completed:
+            phase = SubmitPhase.ACCEPTED
+        elif charged == "no":
             phase = SubmitPhase.NOT_SENT
         elif ids:
             phase = SubmitPhase.ACCEPTED
@@ -205,15 +211,30 @@ def interpret(op: str, exit_code: int | None, stdout: str, *, timed_out: bool = 
 # --------------------------------------------------------------------------- process runner
 
 
+def _kill_group(proc: subprocess.Popen) -> None:
+    """SIGTERM the whole process group, SIGKILL it if it does not exit within 5 s."""
+    for sig, wait in ((signal.SIGTERM, 5.0), (signal.SIGKILL, None)):
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            proc.kill()
+        try:
+            proc.wait(timeout=wait)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
 def _run(argv: list[str], *, timeout: float, env: Mapping[str, str] | None = None,
          cwd: Path | None = None) -> dict[str, Any]:
     """Run argv; report exit code, output, time to first output byte, and whether it timed out."""
     t0 = time.perf_counter()
     first: list[float] = []
     chunks: dict[str, list[str]] = {"stdout": [], "stderr": []}
+    # its own session/process group: a timeout must also stop gflow's Chrome/Playwright children
     proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                             env=dict(env) if env is not None else None, cwd=cwd, text=True, encoding="utf-8",
-                            errors="replace")
+                            errors="replace", start_new_session=True)
 
     def pump(stream: Any, key: str) -> None:
         for line in iter(stream.readline, ""):
@@ -231,8 +252,7 @@ def _run(argv: list[str], *, timeout: float, env: Mapping[str, str] | None = Non
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         timed_out = True
-        proc.kill()
-        proc.wait()
+        _kill_group(proc)
     for th in threads:
         th.join(timeout=5)
     return {"exit_code": proc.returncode, "stdout": "".join(chunks["stdout"]), "stderr": "".join(chunks["stderr"]),
@@ -603,7 +623,7 @@ class UpstreamAdapter:
                 for src in map(Path, receipt["outputs"]):
                     dst = out_dir / src.name
                     if src.resolve() != dst.resolve():
-                        shutil.copy2(src, dst)
+                        atomic_copy_file(src, dst)
                     paths.append(dst)
                 extra["files"] = len(paths)
                 extra["bytes"] = sum(p.stat().st_size for p in paths)

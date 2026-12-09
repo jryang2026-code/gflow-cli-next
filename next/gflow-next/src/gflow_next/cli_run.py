@@ -23,6 +23,8 @@ from .scheduler import (
     resolve_run_id,
     summarize,
 )
+from .scheduler.lane import acquire_lane, lane_path
+from .scheduler.locks import LockBusy
 from .scheduler.review import approve, contact_sheet, record_reject
 from .scheduler.runner import dry_run as plan_dry_run
 from .scheduler.state import runs_root
@@ -63,7 +65,10 @@ def _root_option(f):
 
 def _execute(config: RunConfig, root: Path, as_json: bool) -> None:
     runner = EpisodeRunner(root, config, PORTS_FACTORY(config, root), lane=LANE_FACTORY(config, root))
-    result = runner.run()
+    try:
+        result = runner.run()
+    except LockBusy as exc:
+        raise click.ClickException(f"{exc}: another `gflow-next run/resume` is driving this run") from exc
     _report(result.as_dict(), as_json)
     sys.exit(EXIT.get(result.status, 1))
 
@@ -173,8 +178,7 @@ def resume_cmd(run_id: str | None, max_credits: int | None, unpause: bool, root:
     config = store.config()
     if max_credits is not None:
         config = config.model_copy(update={"max_credits": max_credits})
-    lane = LANE_FACTORY(config, root) or FlowLane(runs_root(root).parent / "flow_lane.json",
-                                                   interval_s=config.submit_interval_s)
+    lane = LANE_FACTORY(config, root) or acquire_lane(root, interval_s=config.submit_interval_s)
     if unpause and lane.paused:
         lane.unpause()
         click.echo("flow lane unpaused", err=True)
@@ -204,8 +208,8 @@ def status_cmd(run_id: str | None, root: Path, as_json: bool) -> None:
     result = summarize(state, ledger.totals()).as_dict()
     sheet = store.review_dir / "contact_sheet.png"
     result["contact_sheet"] = str(sheet) if sheet.exists() else None
-    lane_path = runs_root(root).parent / "flow_lane.json"
-    result["lane"] = read_json(lane_path) if lane_path.exists() else None
+    lane_file = lane_path(root)
+    result["lane"] = read_json(lane_file) if lane_file.exists() else None
     if as_json:
         result["steps"] = {sid: {n: s.model_dump(mode="json", exclude={"history", "receipt"})
                                  for n, s in sh.steps.items()} for sid, sh in state.shots.items()}
@@ -284,6 +288,8 @@ def review_reject(shots: tuple[str, ...], run_id: str | None, note: str | None, 
             record_reject(store.review_dir, sid, kf.sha256, note)
             kf.reset(f"rejected in review{': ' + note if note else ''}")
             kf.digest = None
+            # a layered take is rebuilt from its layers: rejecting it must redraw them, not recompose the same ones
+            kf.data = {k: v for k, v in kf.data.items() if k not in ("layers", "layer_inflight")}
             state.shots[sid].step("qa").reset("keyframe rejected")
             click.echo(f"rejected {sid}; `gflow-next resume {store.run_id}` regenerates it")
 
@@ -301,13 +307,13 @@ def review_reject(shots: tuple[str, ...], run_id: str | None, note: str | None, 
 def reconcile_cmd(run_id: str, shot: str, step: str, not_sent: bool, artifact: Path | None, charged: int | None,
                   media_ids: tuple[str, ...], root: Path) -> None:
     """Settle an attempt whose outcome is unknown, from evidence you checked by hand."""
-    import shutil
-
-    from .jsonio import sha256_file
+    from .jsonio import atomic_copy_file, sha256_file
 
     if not_sent == bool(artifact):
         raise click.UsageError("give exactly one of --not-sent or --artifact")
     store = RunStore(root, _resolve(root, run_id))
+    if shot not in store.load().shots:
+        raise click.ClickException(f"no shot {shot} in run {store.run_id}")
     st = store.step(shot, step)
     if st.status != "unknown":
         raise click.ClickException(f"{shot}:{step} is {st.status}, not unknown")
@@ -323,7 +329,7 @@ def reconcile_cmd(run_id: str, shot: str, step: str, not_sent: bool, artifact: P
         else:
             dst = store.shot_dir(shot) / step / f"{key}-reconciled{artifact.suffix}"
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(artifact, dst)
+            atomic_copy_file(artifact, dst)
             amount = charged if charged is not None else int(entry.get("amount") or 0)
             if entry.get("state") in ("reserved", "unknown"):
                 ledger.settle(key, amount, estimated=charged is None)

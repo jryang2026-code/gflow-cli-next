@@ -4,7 +4,7 @@
       run.json            RunConfig (how to resume)
       state.json          RunState: every shot's steps (status, digest, outputs, receipts)
       ledger.json         credit ledger (scheduler/ledger.py)
-      lane.json           Flow single-writer lane: last submit, backoff (scheduler/lane.py)
+      .run.lock           held by the one process driving this run (runner.EpisodeRunner.run)
       review/             contact_sheet.png, pending.json, approve.json, reject.json
       reconcile/<job>.json  reconcile tasks for attempts whose outcome is unknown
       ui/<task_id>/       CU queue (adapters/computer_use.py)
@@ -142,7 +142,7 @@ def runs_root(root: Path) -> Path:
 
 
 def run_path(root: Path, run_id: str) -> Path:
-    if not run_id or "/" in run_id or run_id in {".", ".."}:
+    if not run_id or run_id in {".", ".."} or any(c in run_id for c in "/\\\x00"):
         raise ValueError(f"invalid run id {run_id!r}")
     return runs_root(root) / run_id
 
@@ -180,6 +180,8 @@ class RunStore:
         return self.dir / "review"
 
     def shot_dir(self, shot_id: str) -> Path:
+        if not shot_id or shot_id in {".", ".."} or any(c in shot_id for c in "/\\\x00"):
+            raise ValueError(f"invalid shot id {shot_id!r}")
         return self.dir / "shots" / shot_id
 
     # ---------------------------------------------------------------- config

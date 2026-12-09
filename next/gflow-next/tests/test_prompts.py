@@ -99,10 +99,11 @@ def test_veo_target_rejects_9s_shot(curated):
 
 def test_layer_and_edit_targets(curated):
     char = _compile(curated, None, "nb3_layer_character", entity="ben")
-    assert "magenta (#FF00FF)" in char.text and not char.lint.blocked
+    # NB3 in Flow returns real RGBA (R2): ask for alpha, never a key colour the runner cannot matte
+    assert "real alpha channel" in char.text and "magenta" not in char.text and not char.lint.blocked
     prop = _compile(curated, None, "nb3_layer_prop", entity="prop:red_pail", state="closed",
                     scale_anchor="the front edge of Ben's yellow wheel")
-    assert "Exactly one giant red pail" in prop.text and "a second pail" in prop.text
+    assert "Exactly one pail." in prop.text and "a second pail" in prop.text and "real alpha channel" in prop.text
     scene = _compile(curated, None, "nb3_layer_set", entity="set:birthday_yard", setup="A_WIDE")
     assert "completely empty of characters" in scene.text and scene.refs[0].source == "set:birthday_yard"
     gpt = _compile(curated, None, "gptimage_layer", entity="ben")

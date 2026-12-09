@@ -543,7 +543,12 @@ def plan_episode(
             add(qa_job, qa_route, None)
             upstream_of_video = qa_job.job_id
         v_route = route_video(shot, f, reg, pol)
-        v_cp = compile_or_none(VIDEO_TARGET.get(v_route.model_id or "", "omni"), shot)
+        v_shot = shot
+        if v_route.settings.duration_s and int(v_route.settings.duration_s) != shot.duration:
+            from .scheduler.runner import preview_shot  # same retiming the runner submits (draft previews)
+
+            v_shot = preview_shot(shot, int(v_route.settings.duration_s))
+        v_cp = compile_or_none(VIDEO_TARGET.get(v_route.model_id or "", "omni"), v_shot)
         v_job = JobSpec(job_id=v_route.job_id, shot_id=shot.id, stage="video",
                         input_digest=v_cp.input_digest if v_cp else shot_digest, depends_on=[upstream_of_video],
                         references=_references(v_cp, lib), max_cost=v_route.estimated_cost)

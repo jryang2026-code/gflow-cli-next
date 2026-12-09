@@ -6,8 +6,11 @@ import itertools
 import threading
 from pathlib import Path
 
+from click.testing import CliRunner
+
 from gflow_next.adapters.computer_use import UiQueue
 from gflow_next.assets.cards import CardLibrary
+from gflow_next.cli_run import reconcile_cmd
 from gflow_next.contracts.lifecycle import SubmitPhase
 from gflow_next.contracts.ui import UiArtifact, UiEffect, UiResult
 from gflow_next.jsonio import atomic_write_json, read_json, sha256_file
@@ -328,6 +331,17 @@ def test_unusual_activity_backs_off_then_pauses_the_lane(harness: Harness):
     lane.unpause()
     for s in FIRST_FIVE:
         h.generation.behaviors[f"{s}-video"] = []
+    # the three refused attempts left the machine: held as unknown (Flow may still create them, R2), never
+    # resubmitted by a resume until a person checked the project and said so
+    held = sorted(r.unknown)
+    assert len(held) == 3 and r.ledger["reserved"] == 0
+    r = h.run(h.config("d"))  # the paused shots go on; the held ones are not resubmitted
+    assert sorted(r.unknown) == held
+    assert not [v for v in h.generation.video_submits()[n:] if f"{v['job_id'][:3]}:video" in held]
+    for item in held:
+        sid, step = item.split(":")
+        out = CliRunner().invoke(reconcile_cmd, ["d", sid, step, "--not-sent", "--root", str(h.root)])
+        assert out.exit_code == 0, out.output
     r = h.run(h.config("d"))
     assert r.status == "done"
 
@@ -347,6 +361,6 @@ def test_layered_keyframe_nb3_transparent_with_gptimage_fallback(harness: Harnes
     st = RunStore(h.root, "d").step("s04", "keyframe")
     assert st.status == "done" and st.backend == "compose", r.as_dict()
     assert st.data["layers"]["ben"]["backend"] == "codex_gptimage"
-    assert h.external.calls == [{"target": "gptimage_layer", "transparent": True}]
+    assert [(c["target"], c["transparent"]) for c in h.external.calls] == [("gptimage_layer", True)]
     assert Path(st.outputs[0]).is_file() and r.waiting_review == ["s04"]
     png(h.root / "unused.png")  # helper sanity

@@ -96,7 +96,7 @@ class LintContext:
         return [self.lib.props[p.id] for p in self.shot.props_in_frame if p.id in self.lib.props]
 
     def offscreen(self) -> list[PropCard]:
-        if not (self.shot and self.lib):
+        if not (self.shot and self.lib) or "layer" in self.tags:  # a cut-out layer has no frame edge
             return []
         scene = self.lib.sets.get(self.shot.set_id)
         setup = scene.setups.get(self.shot.setup) if scene else None
@@ -130,8 +130,16 @@ def need(cond: Any) -> None:
 
 
 def avoid_line(text: str) -> str:
-    m = re.search(r"^Avoid:(.*)$", text, re.MULTILINE) or re.search(r"Avoid:(.*)$", text, re.DOTALL)
+    """The negative list: `Avoid:` (Flow templates) or `Constraints:` (gpt-image templates)."""
+    m = re.search(r"^(?:Avoid|Constraints):(.*)$", text, re.MULTILINE) or \
+        re.search(r"(?:Avoid|Constraints):(.*)$", text, re.DOTALL)
     return m.group(1) if m else ""
+
+
+def avoid_items(text: str) -> list[str]:
+    line = avoid_line(text)
+    sep = ";" if re.search(r"^Constraints:", text, re.MULTILINE) and "Avoid:" not in text else ","
+    return [i for i in line.split(sep) if i.strip()]
 
 
 def body_without_avoid(text: str) -> str:
@@ -195,9 +203,9 @@ def _l06(text: str, c: LintContext) -> str | None:
 @rule("L10_ref_labels")
 def _l10(text: str, c: LintContext) -> str | None:
     need(c.n_refs is not None)
-    numbers = [int(n) for n in re.findall(r"\bImage (\d+)(?: is|:)", text)]
+    numbers = list(dict.fromkeys(int(n) for n in re.findall(r"\bImage (\d+)(?: is|:)", text)))
     ordinals = re.findall(r"\bThe (first|second|third|fourth|fifth|sixth|seventh) (?:provided )?image\b", text)
-    count = len(dict.fromkeys(numbers)) + len(ordinals)
+    count = len(numbers) + len(dict.fromkeys(ordinals))
     if count != c.n_refs:
         return f"{count} reference label(s) for {c.n_refs} reference image(s)"
     if numbers and numbers != list(range(1, len(numbers) + 1)):
@@ -255,7 +263,8 @@ def _l20(text: str, c: LintContext) -> str | None:
 @rule("L21_short_verbatim")
 def _l21(text: str, c: LintContext) -> str | None:
     need(c.shot and c.lib)
-    missing = [ch.id for ch in c.chars() if ch.short_descriptor not in text and ch.name not in text]
+    low = text.lower()
+    missing = [ch.id for ch in c.chars() if ch.short_descriptor.lower() not in low and ch.name.lower() not in low]
     return f"cast not named in the prompt: {missing}" if missing else None
 
 
@@ -288,7 +297,7 @@ def _l23(text: str, c: LintContext) -> str | None:
         if not ok:
             missing.append(prop.id)
     total = sum(ch.count for ch in c.chars())
-    if total >= 2 and not c.is_video and not re.search(r"\bExactly \w+ characters\b", body):
+    if total >= 2 and not c.is_video and "layer" not in c.tags and not re.search(r"\bExactly \w+ characters\b", body):
         missing.append("cast total")
     return f"no count declared for {missing}" if missing else None
 
@@ -418,7 +427,7 @@ def _l33(text: str, c: LintContext) -> str | None:
 def _l34(text: str, c: LintContext) -> str | None:
     if "omni" in c.tags and re.search(r"\[\d\d:\d\d-", text):
         return "Veo-style timestamps in an Omni prompt"
-    if "veo" in c.tags and re.search(r"\[\d+-\d+s\]", text):
+    if "veo" in c.tags and re.search(r"\[\d+(?:\.\d+)?-\d+(?:\.\d+)?s\]", text):
         return "Omni-style timestamps in a Veo prompt"
     return None
 
@@ -433,11 +442,15 @@ def _l35(text: str, c: LintContext) -> str | None:
 @rule("L36_static_prop_as_destination")
 def _l36(text: str, c: LintContext) -> str | None:
     need(c.lib)
+    # action text only: the Continuity/Avoid lines legitimately say where a static prop stands
+    action = re.sub(r"^\s*(?:Continuity|Avoid|Constraints):.*$", "", text, flags=re.MULTILINE)
     for prop in c.lib.props.values():
         if prop.behaviour_in_video != "static":
             continue
         for name in prop_names(prop):
-            m = re.search(rf"\b(toward|towards|to|at|into|reach(?:es)?)\s+(?:the\s+)?{re.escape(name)}\b", text, re.IGNORECASE)
+            m = re.search(rf"(?<!next )(?<!close )\b(toward|towards|to|at|into|reach(?:es)?|approach(?:es)?|"
+                          rf"heads? for|goes to)\s+"
+                          rf"(?:the\s+)?(?:[\w-]+\s+){{0,2}}?{re.escape(name)}\b", action, re.IGNORECASE)
             if m:
                 return f"static prop {prop.id} used as a target: {m.group(0)!r}"
     return None
@@ -482,7 +495,7 @@ def _l39(text: str, c: LintContext) -> str | None:
 @rule("L40_negation_budget")
 def _l40(text: str, c: LintContext) -> str | None:
     n = len(re.findall(r"\bno\b|\bnot\b|n't\b", text, re.IGNORECASE))
-    items = [i for i in avoid_line(text).split(",") if i.strip()]
+    items = avoid_items(text)
     problems = []
     if n > 8:
         problems.append(f"{n} negations")
@@ -513,7 +526,7 @@ def _l43(text: str, c: LintContext) -> str | None:
 def _l44(text: str, c: LintContext) -> str | None:
     if c.lib and c.lib.style and "2D" not in c.lib.style.medium_descriptor:
         return None
-    m = re.search(r"\b(clay|plasticine|felt|stop-motion|3D|Pixar)\b", body_without_avoid(text))
+    m = re.search(r"\b(clay|plasticine|felt|stop-motion|3D|Pixar)\b", body_without_avoid(text), re.IGNORECASE)
     return f"{m.group(0)!r} contradicts a 2D style bible" if m else None
 
 

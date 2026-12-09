@@ -101,7 +101,7 @@ uv run gflow-next schemas check record.json      # 按 kind 解析一条记录�
 
 ```yaml
 video_resolution: 720p
-account_tier: free_or_pro        # Veo Lite 按条计价时用的档位：free_or_pro | ultra | ultra_20x_only
+account_tier: ultra              # 省略则取注册表默认（ultra）；free_or_pro 下 Veo Lite LP 无 0 点档，草稿会退回收费的 Omni 360p
 authorized_external: []          # 例如 [gemini_api_nano_banana_3]；不在列表里的外部 provider 不会被选中
 prefer_veo_for_static: true
 upscale: 1080p
@@ -186,8 +186,10 @@ uv run gflow-next status ep01-final
 
 ### Flow 单写通道（`.gflow-next/flow_lane.json`）
 
-- 同一时刻只有一个提交（或上传）在飞，跨线程、跨进程；提交起点间隔 ≥ `--interval`（默认 45 s）。
-- 回执里出现"异常活动 / unusual activity / rate limit / 429"等信号：指数退避（120 s 起，翻倍，上限 30 min）；not_sent 的会在退避后重试（最多 2 次）；连续 3 次后通道**暂停**，所有镜头标 `paused`，`run` 退出码 4。检查账号后 `gflow-next resume <run>`（默认解除暂停，`--keep-paused` 不解除）。
+- 同一时刻只有一个提交（或上传）在飞，跨线程、跨进程；提交起点间隔 ≥ `--interval`（默认 45 s）。所有写 Flow 的入口共用这一个通道：`run/resume`、`cu sending`（CU 点击前）、`sync push`、`ego nb3`（代码入口 `scheduler.lane.acquire_lane(root)`）。设 `GFLOW_NEXT_LANE_FILE` 可让多个工作目录共用一个账号级通道文件。
+- 回执（含 gflow 的 stderr 尾部、`title`、`failure_reasons`，或 `abnormal_activity: true`）里出现"异常活动 / unusual activity / rate limit / 429"等信号：指数退避（120 s 起，翻倍，上限 30 min），**从不自动重提**，也不切到下一个后端；连续 3 次后通道**暂停**，所有镜头标 `paused`，`run` 退出码 4。检查账号后 `gflow-next resume <run>`（默认解除暂停，`--keep-paused` 不解除）。
+- gflow 在请求发出后报异常活动（即使 `charged: "no"`）按 **unknown** 处理：预算保留、不重提——R2 实测过"异常活动 / 本次生成不计费"之后成品照样出现。去 Flow 项目里看过后用 `gflow-next reconcile <run> <shot> <step> --not-sent`（确实没有）或 `--artifact`（找到了）结算。
+- 同一个 run 同时只能有一个进程驱动（`.run.lock`）；第二个 `run/resume` 直接报错退出。
 
 ### 需要 UI 的步骤
 

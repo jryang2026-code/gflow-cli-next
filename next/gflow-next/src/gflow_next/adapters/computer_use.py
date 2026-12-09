@@ -9,9 +9,11 @@ import signal
 import subprocess
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
@@ -23,6 +25,8 @@ from ..jsonio import atomic_write_json, read_json, sha256_file
 __all__ = ["RUNS_DIR", "UiQueue", "UiQueuePort", "import_ui_result", "launch_ui_task", "publish_ui_task", "task_dir"]
 
 RUNS_DIR = Path(".gflow-next") / "runs"
+STATE_DIR = Path(".gflow-next")
+_MEDIA_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mov", ".webm", ".m4a", ".mp3", ".wav"}
 _READ_ONLY = {"inspect", "screenshot"}
 _EFFECT_ACTIONS = {"media_uploaded": "upload", "entity_saved": "save_entity", "generation_accepted": "submit"}
 _EXECUTION_PROMPT = """Process the gflow-next UiTask at the JSON path below. Use the configured
@@ -108,12 +112,34 @@ def _new_record(path: Path, record: dict) -> None:
 
 
 class UiQueue:
-    """Queue for one run. Asset paths are relative to an independently configured local root."""
+    """Queue for one run. Asset paths are relative to an independently configured local root.
 
-    def __init__(self, root: Path, run_id: str, *, asset_root: Path | None = None):
+    A CU submission is a Flow write like any other: `mark_sending` (run by the CU agent right before the
+    click) takes the account's FlowLane (paused check, submit spacing, last_submit_at), and an imported
+    result that carries an unusual-activity signal is reported to it.
+    """
+
+    def __init__(self, root: Path, run_id: str, *, asset_root: Path | None = None, lane: Any = None):
         self.root = root.expanduser().resolve()
         self.run_id = _segment(run_id)
         self.asset_root = asset_root.expanduser().resolve() if asset_root is not None else self.root
+        self._lane = lane
+
+    @property
+    def lane(self) -> Any:
+        if self._lane is None:
+            from ..scheduler.lane import acquire_lane
+
+            self._lane = acquire_lane(self.root)
+        return self._lane
+
+    @contextmanager
+    def _locked(self, task_id: str) -> Iterator[None]:
+        """Serialise read-modify-write of one task's checkpoint across threads and processes."""
+        from ..scheduler.locks import file_lock
+
+        with file_lock(task_dir(self.root, self.run_id, task_id) / ".checkpoint.lock"):
+            yield
 
     def _record(self, task_id: str, filename: str) -> Path:
         path = task_dir(self.root, self.run_id, task_id) / filename
@@ -179,26 +205,37 @@ class UiQueue:
         _verify_task_inputs(task, self.asset_root)
 
     def mark_sending(self, task_id: str, *, quote_credits: int) -> None:
+        from ..scheduler.lane import LanePaused
+
         task = self.read_task(task_id)
         self.check_ready(task)
-        state = self._state(task)
-        if state.imported is not None or "submit" not in task.allowed_actions:
-            raise ValueError("task has no remaining submit authorization")
-        if not 0 <= quote_credits <= task.authorization.max_credits:
-            raise ValueError("credit quote is outside the task authorization")
-        phase = check_transition(state.phase, SubmitPhase.SENDING)
-        checkpoint = self._record(task_id, "checkpoint.json")
-        try:
-            _new_record(checkpoint, _Checkpoint(phase=phase, quote_credits=quote_credits).model_dump(mode="json"))
-        except FileExistsError as exc:
-            raise ValueError("task already has a submission checkpoint") from exc
+        with self._locked(task_id):
+            state = self._state(task)
+            if state.imported is not None or "submit" not in task.allowed_actions:
+                raise ValueError("task has no remaining submit authorization")
+            if not 0 <= quote_credits <= task.authorization.max_credits:
+                raise ValueError("credit quote is outside the task authorization")
+            phase = check_transition(state.phase, SubmitPhase.SENDING)
+            checkpoint = self._record(task_id, "checkpoint.json")
+            if checkpoint.exists():
+                raise ValueError("task already has a submission checkpoint")
+            try:
+                # the single Flow write lane: refuses while paused, waits out spacing/backoff, records the submit
+                with self.lane.submit(task.job_id):
+                    _new_record(checkpoint,
+                                _Checkpoint(phase=phase, quote_credits=quote_credits).model_dump(mode="json"))
+            except FileExistsError as exc:
+                raise ValueError("task already has a submission checkpoint") from exc
+            except LanePaused as exc:
+                raise ValueError(f"Flow lane is paused; do not submit: {exc}") from exc
 
     def mark_interrupted(self, task_id: str) -> None:
         task = self.read_task(task_id)
-        state = self._state(task)
-        if state.phase == SubmitPhase.SENDING:
-            state.phase = check_transition(state.phase, SubmitPhase.UNKNOWN)
-            self._save(task_id, state)
+        with self._locked(task_id):
+            state = self._state(task)
+            if state.phase == SubmitPhase.SENDING:
+                state.phase = check_transition(state.phase, SubmitPhase.UNKNOWN)
+                self._save(task_id, state)
 
     def _save(self, task_id: str, state: _Checkpoint) -> None:
         atomic_write_json(self._record(task_id, "checkpoint.json"), state.model_dump(mode="json"))
@@ -248,18 +285,26 @@ class UiQueue:
 
     def import_result(self, task_id: str, path: Path | None = None) -> UiResult:
         task = self.read_task(task_id)
+        with self._locked(task_id):
+            result, sent = self._import(task, task_id, path)
+        if sent:  # a CU submission happened: its outcome feeds the account lane like any other submit
+            from ..scheduler.lane import looks_abnormal
+
+            self.lane.report(looks_abnormal(result.model_dump(mode="json")))
+        return result
+
+    def _import(self, task: UiTask, task_id: str, path: Path | None) -> tuple[UiResult, bool]:
         state = self._state(task)
         result = UiResult.model_validate(read_json(path if path is not None else self.result_path(task_id)))
         if result.task_id != task.task_id or result.attempt_id != task.attempt_id:
             raise ValueError("result task_id or attempt_id does not match the request")
-        queue_root = self.root / RUNS_DIR
+        state_root = self.root / STATE_DIR
         for artifact in result.artifacts:
             local = _local_file(self.asset_root, artifact.relative_path, sha256=artifact.sha256)
-            queue_records = {"request.json", "result.json", "checkpoint.json", "reconcile.json"}
-            if local.is_relative_to(queue_root) and local.name in queue_records:
-                raise ValueError("queue records cannot be imported as evidence artifacts")
+            if local.is_relative_to(state_root) and local.suffix.lower() not in _MEDIA_SUFFIXES:
+                raise ValueError("state files under .gflow-next/ cannot be imported as evidence artifacts")
         if result == state.imported:
-            return result
+            return result, False
         if state.imported is not None and state.phase not in {SubmitPhase.UNKNOWN, SubmitPhase.ACCEPTED}:
             raise ValueError("a different result already closed this task")
         if result.quote_credits is not None and result.quote_credits < 0:
@@ -275,9 +320,10 @@ class UiQueue:
         next_phase = self._result_phase(state, result)
         if path is not None:
             atomic_write_json(self.result_path(task_id), result.model_dump(mode="json"))
+        sent = state.quote_credits is not None and state.imported is None
         state.phase, state.imported = next_phase, result
         self._save(task_id, state)
-        return result
+        return result, sent
 
     def reconcile_request(self, task: UiTask) -> Path:
         state = self._state(task)
@@ -416,6 +462,8 @@ def launch_ui_task(
         request = queue.reconcile_request(task)
     else:
         queue.check_ready(task)
+        if "submit" in task.allowed_actions and queue.lane.paused:
+            return {"status": "pending", "phase": phase, "request": str(request), "reason": "flow_lane_paused"}
     executable = str(Path(codex).expanduser().absolute()) if os.sep in str(codex) else str(codex)
     if not _has_ui_tools(executable, request.parent):
         return {"status": "pending", "phase": phase, "request": str(request), "reason": "ui_tools_unavailable"}

@@ -4,19 +4,22 @@
 
 {{!-- 1. INPUT ROLE --}}
 [[if mode=i2v]]Starting from the provided image as the first frame.[[/if]]
-[[if mode=ingredients]]Using the provided images: {{#refs}}{{label}} ({{use_only_for}}){{sep}} {{/refs}}.[[/if]]
+[[if mode=ingredients]]{{#refs}}Image {{n}} is {{label}} — use it only for {{use_only_for}}. {{/refs}}[[/if]]
 
 {{!-- 2. ONE-PARAGRAPH SHOT (Cinematography → Subject → Action → Context → Style) when duration <= 4, else timestamps --}}
 [[if duration<=4]]{{camera_sentence}}, {{shot_size_words}}: {{cast_short_descriptors}} {{action_single}} in {{set.canonical_descriptor}}. {{style.medium_descriptor}}[[/if]]
 [[if duration>4]]{{#beats}}[{{ts0}}-{{ts1}}] {{beat_lead}}{{action}} {{continuity_repeat}}
 {{/beats}}[[/if]]
+Continuity: {{#cast}}{{continuity_sentence}} {{/cast}}{{#props_in_frame}}{{prop_static_clause}} {{/props_in_frame}}{{#locks}}{{phrase}} {{/locks}}
+{{!-- Continuity once (counts, invariants, every prop in frame: count + position + stays put). The per-segment
+     continuity_repeat is dropped by the compiler when the prompt would exceed the target's soft length. --}}
 {{!-- beat_lead = camera sentence + shot size on the first segment, the beat's own camera change afterwards; ts format 00:00; continuity_repeat = "Ben keeps four rubber wheels and one digger arm." repeated per segment (third-party Veo guidance: "be redundant about continuity across segments") --}}
 
 {{!-- 3. STYLE & AMBIANCE --}}
 {{style.video_style_anchor}} {{style.motion_descriptor}} {{light}}
 
 {{!-- 4. AUDIO --}}
-[[if dialogue_policy=dub_later]]Ambient noise: {{ambience}}. SFX: {{sfx}}. No spoken words, no music.[[/if]]
+[[if dialogue_policy=dub_later]]Ambient noise: {{ambience}}.{{#sfx}} SFX: {{sfx}}.{{/sfx}} No spoken words, no music.[[/if]]
 [[if dialogue_policy=native]]{{#lines}}{{speaker_name}} says, {{delivery}}, "{{text_en}}" {{/lines}}[[/if]]
 
 {{!-- 5. AVOID as noun list --}}

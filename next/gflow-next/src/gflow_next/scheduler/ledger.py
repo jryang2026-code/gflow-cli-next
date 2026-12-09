@@ -137,7 +137,3 @@ class CreditLedger:
 
     def open_unknown(self) -> list[str]:
         return [k for k, e in self.entries().items() if e["state"] == "unknown"]
-
-    # BudgetLedger protocol (scheduler/__init__.py) -------------------------------------------
-    def confirm(self, job_id: str, credits: int) -> None:
-        self.settle(job_id, credits)

@@ -201,9 +201,13 @@ class FakeFlow:
 
 
 class FakeNb3:
-    """Nb3Port double (Ego). behaviors[job_or_layer] modes: ok | not_sent | needs_user | unknown."""
+    """Nb3Port double (Ego). behaviors[job_or_layer] modes: ok | not_sent | needs_user | unknown | abnormal | opaque.
+
+    abnormal: Flow's unusual-activity warning before the click (not sent). opaque: the take was generated but the
+    download has no alpha (EgoFlowProject.validate_download -> accepted + invalid_artifact)."""
 
     def __init__(self, flight: _Flight | None = None):
+        self.size: tuple[int, int] = (320, 180)
         self.behaviors: dict[str, list[str]] = defaultdict(list)
         self.calls: list[dict[str, Any]] = []
         self.lock = threading.Lock()
@@ -226,17 +230,26 @@ class FakeNb3:
             return {"status": "error", "code": "quote_nonzero", "message": "Flow must quote zero", "phase": "not_sent"}
         if mode == "needs_user":
             return {"status": "needs_user", "code": "login", "message": "sign in to Flow", "phase": "not_sent"}
+        if mode == "abnormal":
+            return {"status": "error", "code": "unusual_activity", "message": "Flow reported unusual activity.",
+                    "phase": "not_sent"}
         atomic_write_json(checkpoint, {"project_id": project_id, "phase": "sending", "credits": 0})
         if mode == "unknown":
             atomic_write_json(checkpoint, {"project_id": project_id, "phase": "unknown", "credits": 0})
             return {"status": "error", "code": "ego_timeout", "message": "timed out", "phase": "unknown"}
         colour = (220, 180, len(self.calls) % 256)  # every take differs, like a real generation
+        alpha = transparent and mode != "opaque"
         if self.flight:
             with self.flight:
-                png(output, colour, transparent=transparent)
+                png(output, colour, transparent=alpha, size=self.size)
         else:
-            png(output, colour, transparent=transparent)
+            png(output, colour, transparent=alpha, size=self.size)
         media = str(uuid.uuid4())
+        if mode == "opaque":
+            atomic_write_json(checkpoint, {"project_id": project_id, "phase": "accepted", "credits": 0,
+                                           "media_id": media})
+            return {"status": "error", "code": "invalid_artifact", "message": "download has no alpha channel",
+                    "phase": "accepted", "credits": 0, "media_id": media, "project_id": project_id}
         receipt = {"status": "ok", "phase": "completed", "credits": 0, "media_id": media, "project_id": project_id,
                    "timings_s": {"total": 1.0}}
         atomic_write_json(checkpoint, receipt)
@@ -250,5 +263,9 @@ class FakeExternalImage:
         self.calls: list[dict[str, Any]] = []
 
     def generate(self, prompt: Any, out_dir: Path, *, transparent: bool = False, max_usd_micros: int) -> list[Path]:
-        self.calls.append({"target": prompt.target, "transparent": transparent})
-        return [png(Path(out_dir) / f"gpt-{len(self.calls)}.png", (60, 160, 90), transparent=transparent)]
+        self.calls.append({"target": prompt.target, "transparent": transparent, "refs": len(prompt.refs),
+                           "out_dir": str(out_dir)})
+        out = Path(out_dir) / "image.png"  # like CodexGptImageProvider: one fixed name, never overwritten
+        if out.exists():
+            raise FileExistsError(out)
+        return [png(out, (60, 160, 90 + len(self.calls)), transparent=transparent)]
