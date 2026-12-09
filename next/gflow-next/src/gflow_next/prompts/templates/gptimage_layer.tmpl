@@ -1,0 +1,9 @@
+{{!-- gpt-image true-alpha layer. API: background="transparent", output_format="png" (or webp), quality="high".
+     OpenAI cookbook: "Prompt instructions take priority over background=transparent" → the prompt must NOT describe any backdrop, floor or plinth; ask for an isolated subject on transparent alpha. --}}
+Inputs:
+{{#refs}}Image {{n}}: {{label}} — use only for {{use_only_for}}.
+{{/refs}}
+Subject: {{count_words}} {{canonical_descriptor}}{{#pose}}, {{pose}}{{/pose}}{{#expression}}, {{expression}}{{/expression}}, seen {{view_words}}, whole subject in frame with margin.
+Style: {{style.medium_descriptor}} {{style.line_descriptor}} Paper texture only inside the subject.
+Output: an isolated subject on a fully transparent background. Keep soft pencil edges clean, with no white halo, no outline glow, no cast shadow, no backdrop, no floor, no frame.
+Constraints: {{#locks}}{{phrase}}; {{/locks}}exactly one subject; no text, letters or watermark.

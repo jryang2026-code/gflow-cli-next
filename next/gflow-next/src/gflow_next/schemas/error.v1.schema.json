@@ -1,0 +1,39 @@
+{
+  "additionalProperties": false,
+  "description": "Uniform error shape for CLI --json output and future MCP responses.",
+  "properties": {
+    "kind": {
+      "const": "error",
+      "default": "error",
+      "title": "Kind",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "code": {
+      "title": "Code",
+      "type": "string"
+    },
+    "message": {
+      "title": "Message",
+      "type": "string"
+    },
+    "details": {
+      "additionalProperties": true,
+      "title": "Details",
+      "type": "object"
+    }
+  },
+  "required": [
+    "code",
+    "message"
+  ],
+  "title": "ErrorEnvelope",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gflow-next/error.v1.schema.json"
+}

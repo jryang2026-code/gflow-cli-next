@@ -1,0 +1,253 @@
+{
+  "schema_version": "r4-0.1",
+  "_note": "R4 example for ben_birthday_ep01. Descriptors were written by looking at refs/char_ben_34.jpg and refs/scene_25.jpg (2026-12-10). 'verified' marks phrases whose effect was observed in work/audit_visual (report.md); everything else is untested and must be trialled before batch use.",
+
+  "style_bible": {
+    "medium_descriptor": "Warm hand-drawn children's picture-book illustration in colored pencil and soft watercolor on cream textured paper, soft brown outlines, strictly flat 2D, cozy autumn palette of golden yellow, brick red, sky blue and warm ochre.",
+    "palette_descriptor": "Orange autumn leaves, warm ochre dirt ground, pale blue sky.",
+    "line_descriptor": "Rounded, friendly shapes; vehicles have simple smiling faces drawn on their windshields.",
+    "lighting_default": "Soft morning sunlight from the upper right.",
+    "video_style_anchor": "Keep the hand-drawn colored-pencil and soft watercolor picture-book look of the first frame, flat 2D, unchanged from start to end.",
+    "motion_descriptor": "Gentle, slow storybook motion; smooth, steady camera.",
+    "global_exclusions": ["text", "letters", "numbers", "watermark", "3D render look", "photographic look"],
+    "dialogue_policy": "dub_later",
+    "language": "en",
+    "chroma_key_hex": "#FF00FF"
+  },
+
+  "characters": {
+    "ben": {
+      "name": "Ben",
+      "name_zh": "本",
+      "kind": "vehicle",
+      "canonical_descriptor": "Ben, a small golden-yellow wheeled excavator with exactly four round black rubber wheels, one single yellow digger arm with a grey digger scoop, a yellow hard hat, and a smiling face drawn on his pale-blue windshield",
+      "short_descriptor": "Ben, the small golden-yellow wheeled excavator with one digger arm and a yellow hard hat",
+      "invariants": [
+        { "feature": "wheels", "phrase": "exactly four round black rubber wheels (never crawler tracks)", "count": 4, "inject_when": "always" },
+        { "feature": "arm", "phrase": "one single digger arm", "count": 1, "inject_when": "always" },
+        { "feature": "hat", "phrase": "yellow hard hat", "inject_when": "visible" },
+        { "feature": "face", "phrase": "simple smiling face drawn on the pale-blue windshield", "inject_when": "shot_size>=medium" }
+      ],
+      "part_lexicon": {
+        "bucket": "grey digger scoop",
+        "arm": "digger arm",
+        "face": "windshield face"
+      },
+      "palette": ["golden yellow", "orange", "black", "pale blue", "grey"],
+      "expressions": {
+        "happy": "eyes curved in a big happy smile",
+        "sad": "eyes looking down, small downturned smile",
+        "surprised": "eyes wide and sparkling, mouth open in a round happy 'oh'",
+        "sleepy": "half-closed eyes, small calm smile"
+      },
+      "must_not_change": ["wheel count and type", "arm count", "hard hat", "body colour", "face is drawn on windshield (no separate head, no human features)"],
+      "corrections": [
+        {
+          "failure": "wheels morph into crawler tracks mid-clip",
+          "trigger": "video_only",
+          "positive": "Ben keeps exactly four round black rubber wheels for the whole shot.",
+          "exclusion": "crawler tracks",
+          "evidence": "s09 take1 (clips/report.json)",
+          "verified": "plausible"
+        },
+        {
+          "failure": "second digger arm / arm duplicated",
+          "trigger": "always",
+          "positive": "Ben has one single digger arm.",
+          "evidence": "style_bible.continuity_rules note",
+          "verified": "untested"
+        },
+        {
+          "failure": "the word 'bucket' for Ben's scoop merges with the red pail prop",
+          "trigger": "always",
+          "positive": "Always call it 'his grey digger scoop'; never use the word 'bucket' for it.",
+          "evidence": "s08/s10/s12/s16/s27 prompts use 'bucket' for Ben's scoop while 'big red bucket' is a set prop",
+          "verified": "untested"
+        }
+      ],
+      "refs": [
+        { "path": "refs/char_ben_34.jpg", "role": "identity", "view": "three_quarter_left", "background": "plain", "use_only_for": "Ben's body shape, colours, wheels, arm and face design; ignore the pose and the cream background", "approved": true },
+        { "path": "refs/sheet_ben.jpg", "role": "turnaround", "view": "multi", "background": "plain", "use_only_for": "Ben's design from other angles", "approved": true }
+      ],
+      "flow_entity": null,
+      "voice": { "dub": "Puck", "style": "5 岁小男孩，好奇、开朗" }
+    },
+    "mice": {
+      "name": "the two field mice",
+      "name_zh": "两只田鼠",
+      "kind": "animal",
+      "canonical_descriptor": "exactly two little field mice standing upright on their hind legs, one golden-brown and one grey-brown, with big round ears, small pink noses and thin tails",
+      "short_descriptor": "the two field mice (one golden-brown, one grey-brown)",
+      "invariants": [
+        { "feature": "count", "phrase": "exactly two field mice", "count": 2, "inject_when": "always" },
+        { "feature": "paws", "phrase": "tiny furry mouse paws with little claws", "inject_when": "visible" }
+      ],
+      "must_not_change": ["count", "fur colours", "animal paws (never human hands)"],
+      "corrections": [
+        {
+          "failure": "paws drawn as pink human hands",
+          "trigger": "when_paws_visible",
+          "positive": "small furry field-mouse paws with tiny claws, clearly animal paws",
+          "exclusion": "human hands, human fingers",
+          "evidence": "s07 vs s07b (audit 2.3: nano3 compliance 2 → 5)",
+          "verified": "verified"
+        }
+      ],
+      "refs": [
+        { "path": "refs/char_mice_34.jpg", "role": "identity", "background": "plain", "use_only_for": "the two mice's fur colours, ears and proportions", "approved": true }
+      ]
+    }
+  },
+
+  "sets": {
+    "birthday_yard": {
+      "name": "the birthday construction-site yard",
+      "canonical_descriptor": "an autumn construction-site kindergarten yard with a warm ochre dirt ground, low dirt mounds, orange-leaved trees, a wooden fence and a pale city skyline far behind",
+      "geometry_paragraph": "From left to right: the giant red pail on its low wooden pallet at the far left; a dirt mound behind it; open ochre dirt ground in the middle; a blank wooden sign board on two posts on the right; the yellow lattice base of the tower crane at the far right edge. A string of colourful triangle bunting runs across the top of the frame. Light comes from the upper right.",
+      "light": "Soft morning sunlight from the upper right.",
+      "time_of_day_variants": {
+        "morning": "Soft morning sunlight from the upper right.",
+        "late_afternoon": "Warm golden late-afternoon light from the right.",
+        "night": "Moonlit night with warm lamp light glowing from the wooden sheds."
+      },
+      "fixed_props": [
+        { "prop": "red_pail", "position": "far left of the yard, on its low wooden pallet", "size_anchor": "about as tall as Ben including his hard hat" },
+        { "prop": "blank_sign", "position": "right side, on two wooden posts" }
+      ],
+      "setups": {
+        "A_WIDE": {
+          "plate": { "path": "refs/scene_11.jpg", "role": "geometry", "view": "wide_A", "background": "scene", "use_only_for": "the yard layout, camera position, colours and light", "approved": true },
+          "camera": "wide, eye level, centred on the open yard",
+          "visible_fixed_props": ["red_pail", "blank_sign"]
+        },
+        "A_WIDE_BEN_MICE": {
+          "plate": { "path": "refs/scene_25.jpg", "role": "first_frame", "view": "wide_A", "background": "scene", "approved": true },
+          "camera": "same as A_WIDE, Ben centre, mice centre-right",
+          "visible_fixed_props": ["red_pail", "blank_sign"]
+        },
+        "A_WIDE_ALL": {
+          "plate": { "path": "refs/scene_21.jpg", "role": "geometry", "view": "wide_A", "background": "scene", "approved": true },
+          "camera": "same as A_WIDE with all six vehicles",
+          "visible_fixed_props": ["red_pail", "blank_sign"]
+        },
+        "C_CU_BEN": {
+          "plate": { "path": "refs/scene_21.jpg", "role": "dressing", "view": "wide_A", "background": "scene", "use_only_for": "background colours, bunting and the look of the friends only; the camera is much closer", "approved": true },
+          "camera": "close-up on Ben, facing camera-right three-quarter",
+          "visible_fixed_props": [],
+          "offscreen_fixed_props": ["red_pail"]
+        }
+      },
+      "axis": "Ben enters from frame-right and faces frame-left toward the pail in all A_WIDE shots; keep this direction across s02-s24.",
+      "corrections": [
+        {
+          "failure": "fixed props duplicated when the camera moves",
+          "trigger": "video_only",
+          "positive": "Lock the camera for A_WIDE video shots; describe the pail only in the continuity line.",
+          "evidence": "s17 take1, s18 take1 duplicated the red bucket",
+          "verified": "plausible"
+        }
+      ]
+    }
+  },
+
+  "props": {
+    "red_pail": {
+      "name": "giant red pail",
+      "name_zh": "大红桶（绿蝴蝶结）",
+      "canonical_descriptor": "one giant red sand pail turned upside down, its rim resting on a low wooden pallet, a thin silver wire handle hanging at its side, wrapped with a single yellow-and-green striped ribbon tied in a big bow on its front",
+      "short_descriptor": "the giant upside-down red pail with the striped ribbon bow",
+      "count_policy": "exactly_one",
+      "count": 1,
+      "size_anchor": "about as tall as Ben including his hard hat",
+      "states": {
+        "closed": "standing upside down on its pallet, hiding what is underneath",
+        "lifted": "lifted a little off the pallet by the crane hook, revealing a round sand birthday cake underneath"
+      },
+      "confusables": [
+        {
+          "looks_like": "a wrapped gift box / present",
+          "disambiguator": "a round, tapered sand-pail shape with a rolled rim and a thin silver wire handle, clearly a pail and not a square box",
+          "exclusion": "gift boxes, wrapped presents"
+        }
+      ],
+      "carries_text": false,
+      "behaviour_in_video": "static",
+      "refs": [
+        { "path": "refs/scene_25.jpg", "role": "dressing", "view": "wide_A", "background": "scene", "use_only_for": "the pail's shape, colour, ribbon and size relative to Ben", "approved": true }
+      ],
+      "corrections": [
+        {
+          "failure": "pail duplicated in video when it is named as a movement destination",
+          "trigger": "video_only",
+          "positive": "The giant red pail is the only pail in the scene; it stays exactly where it is at the far left, same size, the whole time.",
+          "exclusion": "a second pail",
+          "evidence": "s17 take1 ('drives toward the big red bucket'), s18 take1 ('looking at the big red bucket')",
+          "verified": "plausible"
+        },
+        {
+          "failure": "pail read as a gift box, extra gift boxes added",
+          "trigger": "when_in_frame",
+          "positive": "Use the confusable disambiguator; in close shots keep the pail off-screen with an explicit framing clause.",
+          "exclusion": "gift boxes, wrapped presents",
+          "evidence": "s20 old take; fixed by 'no gift boxes, no presents' (audit 2.3); s22 nano3 image 2 still drew it box-like",
+          "verified": "verified"
+        },
+        {
+          "failure": "bow colour drift: production.json says 'green bow' but the approved plates show a yellow-and-green striped ribbon",
+          "trigger": "always",
+          "positive": "Use 'yellow-and-green striped ribbon' everywhere.",
+          "evidence": "refs/scene_25.jpg vs style_bible.continuity_rules",
+          "verified": "verified"
+        }
+      ]
+    },
+
+    "treasure_map": {
+      "name": "treasure map",
+      "canonical_descriptor": "a small sheet of old cream paper with a simple child's crayon drawing",
+      "short_descriptor": "the little treasure map",
+      "count_policy": "exactly_one",
+      "carries_text": false,
+      "inset_content": "only a tall yellow tower crane with a red-and-white traffic cone on top, a dotted path leading away from it, and one small red X",
+      "behaviour_in_video": "carried",
+      "corrections": [
+        {
+          "failure": "extra vehicles / buckets drawn on the map",
+          "trigger": "always",
+          "positive": "The map shows only {inset_content}; the rest of the paper is plain cream.",
+          "evidence": "s07 nano3 original vs s07b",
+          "verified": "verified"
+        }
+      ]
+    }
+  },
+
+  "shots": [
+    {
+      "id": "s18",
+      "duration": 10,
+      "set": "birthday_yard",
+      "setup": "A_WIDE_BEN_MICE",
+      "time_of_day": "morning",
+      "shot_size": "wide",
+      "angle": "eye_level",
+      "camera_move": { "type": "static" },
+      "cast": [
+        { "id": "ben", "position": "centre", "facing": "frame-left" },
+        { "id": "mice", "position": "centre-right, on the ground" }
+      ],
+      "props_in_frame": [ { "id": "red_pail", "position": "far left", "role": "static" } ],
+      "emotion": "curious anticipation",
+      "keyframe": { "mode": "reuse", "image": "refs/scene_25.jpg" },
+      "video": { "model": "omni-1.2-flash", "mode": "i2v", "continuous": true },
+      "beats": [
+        { "t0": 0, "t1": 3, "action": "Ben rolls a short way forward on his four rubber wheels and stops." },
+        { "t0": 3, "t1": 6, "action": "Ben turns his windshield face toward the far left of the yard and lowers his digger arm a little, curious." },
+        { "t0": 6, "t1": 10, "action": "The two field mice scamper a few steps toward the left, waving their paws; Ben gives a small hopeful smile." }
+      ],
+      "lines": [],
+      "ambience": "light breeze, distant birds",
+      "sfx": "soft tyre roll on dirt"
+    }
+  ]
+}

@@ -1,0 +1,358 @@
+{
+  "episode_id": "ben_birthday_ep01",
+  "title_zh": "小挖掘机本的生日寻宝",
+  "title_en": "Little Digger Ben's Birthday Treasure Hunt",
+  "logline": "生日早上，工地幼儿园静悄悄，好朋友们都不见了。两只小田鼠送来一张藏宝图，本跟着线索一站站找朋友，最后发现大家一直在偷偷为他准备惊喜。",
+  "audience": "2-5 岁，家庭自看（非公开发布；公开前需另行核对授权）",
+  "target_runtime_sec": 300,
+  "delivery": ["16:9 1080p 主版", "3:4 小红书版（可选）"],
+  "style_bible": {
+    "look": "Warm hand-drawn colored-pencil and soft watercolor children's picture-book illustration on cream textured paper, gentle pencil hatching and soft brown outlines, cozy autumn palette (golden yellow, brick red, sky blue, warm ochre ground), rounded friendly vehicles with simple smiling faces drawn on their windshields",
+    "motion": "gentle slow storybook animation, smooth steady camera, soft natural motion, no flicker",
+    "negative": "strictly 2D illustration, no 3D render, no CGI plastic look, no photorealism, no text, no letters, no numbers, no watermark, no extra characters, no duplicated characters",
+    "continuity_rules": [
+      "本 Ben：金黄色小挖掘机，四个轮子，一条挖臂，黄色安全帽，挡风玻璃上是笑脸。永远只有一条挖臂。",
+      "卡拉 Karla：黄色格构塔吊，头顶红白路锥，单吊钩。",
+      "威利 Willi：蓝色压路机，前面银色钢轮、后面轮胎，戴紫色毛线帽。",
+      "鲁迪 Rudi：绿色轮式装载机，宽而低的前铲。",
+      "琪琪 Kiki：红色翻斗车，只看翻斗；不要蓝灯不要梯子。",
+      "菲利克斯 Felix：红色消防车，蓝色警灯+银色梯子；不要翻斗。",
+      "田鼠：两只，一只金棕一只灰棕，直立、大耳朵。",
+      "生日场地固定机位：左侧红色大桶+绿色蝴蝶结、右侧木牌和黄色塔吊、彩旗、秋叶树、远处城市剪影，光从右上方来（scene_11 / scene_21 / scene_25）。",
+      "同一镜头最多 3 个角色参考；全员镜头直接复用 scene_21。"
+    ]
+  },
+  "refs": {
+    "char_ben": "refs/char_ben_34.jpg",
+    "char_karla": "refs/char_karla_34.jpg",
+    "char_willi": "refs/char_willi_34.jpg",
+    "char_kiki": "refs/char_kiki_34.jpg",
+    "char_rudi": "refs/char_rudi_34.jpg",
+    "char_felix": "refs/char_felix_34.jpg",
+    "char_mice": "refs/char_mice_34.jpg",
+    "sheet_ben": "refs/sheet_ben.jpg",
+    "scene_birthday_empty": "refs/scene_11.jpg",
+    "scene_goodnight_empty": "refs/scene_15.jpg",
+    "scene_ben_mice_clue": "refs/scene_20.jpg",
+    "scene_all_six": "refs/scene_21.jpg",
+    "scene_ben_mice_same_cam": "refs/scene_25.jpg"
+  },
+  "voice_cast": "../../assets/ip_ben/voices/cast.json",
+  "cast_voices": {
+    "narrator": {"name": "旁白（泡妈）", "gemini_voice": "Kore", "style": "温柔、带笑意的绘本妈妈，语速舒缓"},
+    "ben": {"name": "本", "gemini_voice": "Puck", "style": "5 岁小男孩，好奇、开朗，生日早上有点失落后来非常开心"},
+    "mouse_a": {"name": "金棕田鼠", "gemini_voice": "Leda", "style": "机灵小女孩声，说话快一点、神秘兮兮"},
+    "mouse_b": {"name": "灰棕田鼠", "gemini_voice": "Zephyr", "style": "软软的小男孩声，憨憨的"},
+    "karla": {"name": "卡拉", "gemini_voice": "Aoede", "style": "温柔大姐姐，从高处说话，悠扬"},
+    "willi": {"name": "威利", "gemini_voice": "Charon", "style": "慢吞吞、憨厚的大男孩，说话拖长音"},
+    "kiki": {"name": "琪琪", "gemini_voice": "Laomedeia", "style": "活泼小女孩，爱笑"},
+    "rudi": {"name": "鲁迪", "gemini_voice": "Fenrir", "style": "有力气的大男孩，爽朗"},
+    "felix": {"name": "菲利克斯", "gemini_voice": "Orus", "style": "精神抖擞的小消防员男孩"},
+    "all": {"name": "大家（合声）", "gemini_voice": "MIX", "style": "多个角色同声，后期把各角色同句叠轨"}
+  },
+  "acts": [
+    {"act": 1, "name": "安静的生日早晨", "shots": ["s01", "s02", "s03", "s04"]},
+    {"act": 2, "name": "田鼠的藏宝图", "shots": ["s05", "s06", "s07", "s08"]},
+    {"act": 3, "name": "一站一站找线索", "shots": ["s09", "s10", "s11", "s12", "s13", "s14", "s15", "s16", "s17"]},
+    {"act": 4, "name": "生日惊喜", "shots": ["s18", "s19", "s20", "s21", "s22", "s23", "s24"]},
+    {"act": 5, "name": "晚安，好朋友", "shots": ["s25", "s26", "s27", "s28"]}
+  ],
+  "shots": [
+    {
+      "id": "s01", "duration": 10, "camera": "大远景，缓慢推近",
+      "keyframe": {"mode": "reuse", "image": "refs/scene_11.jpg"},
+      "motion": "very slow gentle push-in over the empty autumn construction-site kindergarten, bunting flags flutter softly in the breeze, a few orange leaves drift down, morning sunlight, no vehicles appear",
+      "lines": [{"speaker": "narrator", "text": "秋天的早晨，太阳暖暖的，工地幼儿园里静悄悄。"}],
+      "sfx": "微风、树叶、远处小鸟"
+    },
+    {
+      "id": "s02", "duration": 9, "camera": "中景，本从右侧驶入",
+      "keyframe": {"mode": "i2i", "refs": ["refs/scene_11.jpg", "refs/char_ben_34.jpg"],
+        "prompt": "Ben the small golden-yellow excavator (exactly as in the character reference: four wheels, one digger arm, yellow hard hat, smiling face on windshield) rolls into this exact birthday construction-site scene from the right side, medium shot, he looks sleepy and cheerful. Keep the scene layout identical: red bucket with green bow on the left, wooden sign and yellow crane on the right."},
+      "motion": "Ben the yellow excavator rolls slowly forward from the right into the middle of the yard, stops, raises his digger arm in a big sleepy stretch like a yawn, then looks around happily",
+      "lines": [
+        {"speaker": "narrator", "text": "小挖掘机本醒来啦。"},
+        {"speaker": "ben", "text": "早上好呀！今天是我的生日！"}
+      ],
+      "sfx": "轮子轻轻压过泥土、伸懒腰的液压声",
+      "foley_prompt": "Soft small rubber tires roll across dry dirt and come to a stop, followed by light hydraulic arm motion."
+    },
+    {
+      "id": "s03", "duration": 9, "camera": "中景，本左右张望",
+      "keyframe": {"mode": "i2i", "refs": ["refs/scene_11.jpg", "refs/char_ben_34.jpg"],
+        "prompt": "Ben the small golden-yellow excavator stands alone in the center of this exact birthday construction-site scene, turning his face to look around curiously, the yard is completely empty of other vehicles. Medium-wide shot."},
+      "motion": "Ben slowly turns left and then right, looking around for his friends, the empty yard around him, leaves drifting gently",
+      "lines": [
+        {"speaker": "ben", "text": "咦？琪琪？卡拉？威利？鲁迪？"},
+        {"speaker": "ben", "text": "大家都去哪儿啦？"}
+      ],
+      "sfx": "安静的风声"
+    },
+    {
+      "id": "s04", "duration": 9, "camera": "近景，本有点失落",
+      "keyframe": {"mode": "i2i", "refs": ["refs/char_ben_34.jpg", "refs/scene_11.jpg"],
+        "prompt": "Close-up of Ben the golden-yellow excavator's face on his windshield, looking a little sad and lonely, digger arm lowered, a single orange autumn leaf falling in front of him, soft blurred birthday construction-site background."},
+      "motion": "Ben lowers his digger arm slowly, a single autumn leaf flutters down past his face, his eyes look down a little sadly",
+      "lines": [{"speaker": "narrator", "text": "一个朋友也没有。本有一点点难过：今天可是他的生日呀。"}],
+      "sfx": "一片叶子飘落的轻响"
+    },
+    {
+      "id": "s05", "duration": 9, "camera": "近景，土堆里冒出田鼠",
+      "keyframe": {"mode": "i2i", "refs": ["refs/char_mice_34.jpg", "refs/char_ben_34.jpg", "refs/scene_11.jpg"],
+        "prompt": "Two little field mice (one golden-brown, one grey-brown, exactly like the character reference) pop their heads out of a small hole in an ochre dirt mound in the birthday construction yard, Ben the golden-yellow excavator's front wheel visible at the edge of frame, low angle close shot."},
+      "motion": "two little field mice pop up out of the dirt hole one after another, shake the dust off their ears, and wave excitedly up at Ben",
+      "lines": [
+        {"speaker": "narrator", "text": "这时候，土堆里“噗”地冒出两只小田鼠。"},
+        {"speaker": "mouse_a", "text": "本！本！我们有东西要给你！"}
+      ],
+      "sfx": "噗的冒头声、沙土簌簌"
+    },
+    {
+      "id": "s06", "duration": 10, "camera": "中景，田鼠展开纸卷（复用同框图）",
+      "keyframe": {"mode": "reuse", "image": "refs/scene_20.jpg"},
+      "motion": "the two field mice unroll the paper scroll and hold it up proudly toward Ben, Ben leans his yellow digger arm and face down curiously to look, autumn leaves drift softly",
+      "lines": [
+        {"speaker": "mouse_b", "text": "这是……一张藏宝图！"},
+        {"speaker": "ben", "text": "藏宝图？哇！"}
+      ],
+      "sfx": "纸卷展开的沙沙声"
+    },
+    {
+      "id": "s07", "duration": 9, "camera": "特写，藏宝图",
+      "keyframe": {"mode": "i2i", "refs": ["refs/char_mice_34.jpg", "refs/scene_11.jpg"],
+        "prompt": "Top-down close-up of an old cream paper treasure map held by two tiny mouse paws, hand-drawn in colored pencil like a child's drawing: a tall yellow tower crane with a red-and-white traffic cone on top, a dotted path leading away from it, and a small red X. Absolutely no letters or words on the map."},
+      "motion": "very slow gentle zoom in toward the little drawing of the tall yellow crane on the map, the mouse paws hold the paper steady, paper edges flutter slightly",
+      "lines": [
+        {"speaker": "narrator", "text": "地图上画着一个高高的、戴着小路锥的……"},
+        {"speaker": "ben", "text": "是卡拉！"}
+      ],
+      "sfx": "神秘的轻铃音"
+    },
+    {
+      "id": "s08", "duration": 8, "camera": "中景，出发",
+      "keyframe": {"mode": "i2i", "refs": ["refs/scene_25.jpg", "refs/char_mice_34.jpg"],
+        "prompt": "Same camera as the reference: Ben the golden-yellow excavator in the birthday construction yard, the two little field mice now riding happily inside his digger bucket, Ben smiling excitedly and ready to drive off to the right."},
+      "motion": "the two mice sit inside Ben's raised digger bucket and cheer, Ben turns and rolls happily out of frame toward the right, dust puffs gently from his wheels",
+      "lines": [
+        {"speaker": "ben", "text": "坐稳啦，我们出发！"},
+        {"speaker": "mouse_a", "text": "寻宝开始咯！"}
+      ],
+      "sfx": "发动机欢快的突突声"
+    },
+    {
+      "id": "s09", "duration": 10, "camera": "仰拍，卡拉塔吊",
+      "keyframe": {"mode": "i2i", "refs": ["refs/char_karla_34.jpg", "refs/char_ben_34.jpg", "refs/scene_11.jpg"],
+        "prompt": "Low-angle shot at the autumn construction site: Karla the tall yellow lattice tower crane (red-and-white traffic cone on top, smiling face in her cabin) stands tall against the blue sky, small Ben the golden-yellow excavator looks up at her from the bottom of the frame, a little red cloth bundle hangs from her single crane hook."},
+      "motion": "Karla the tower crane smiles and slowly swings her long arm around, lowering her hook with a small red cloth bundle gently down toward Ben, camera tilts down slowly following the hook",
+      "lines": [
+        {"speaker": "karla", "text": "本，早上好呀！"},
+        {"speaker": "karla", "text": "我的吊钩上，有你的下一条线索哦。"}
+      ],
+      "sfx": "吊钩链条叮叮、风声",
+      "foley_prompt": "Light tower crane hook and chain clink as they sway, with quiet autumn wind."
+    },
+    {
+      "id": "s10", "duration": 9, "camera": "近景，接过线索",
+      "keyframe": {"mode": "i2i", "refs": ["refs/char_ben_34.jpg", "refs/char_mice_34.jpg", "refs/scene_11.jpg"],
+        "prompt": "Close shot: Ben the golden-yellow excavator gently catches a small red cloth bundle in his digger bucket, the two field mice inside the bucket open it to reveal a little drawing of a big round silver roller. Warm autumn construction-site background. No text."},
+      "motion": "the crane hook releases the little red bundle into Ben's bucket, the two mice untie it and hold up the drawing, Ben's eyes light up",
+      "lines": [
+        {"speaker": "mouse_b", "text": "上面画着一个大大的、圆圆的滚轮！"},
+        {"speaker": "ben", "text": "我知道！是威利！"}
+      ],
+      "sfx": "布包落下的噗声"
+    },
+    {
+      "id": "s11", "duration": 10, "camera": "中景跟拍，威利压路",
+      "keyframe": {"mode": "i2i", "refs": ["refs/char_willi_34.jpg", "refs/scene_11.jpg"],
+        "prompt": "Willi the blue road roller (silver steel drum roller in front, rubber tires at back, purple knitted beanie, sleepy smile) slowly rolls along a dirt path at the autumn construction site, leaving behind a perfectly smooth flat path, orange trees and bunting in the background. Medium side shot."},
+      "motion": "Willi the blue road roller rolls slowly from left to right, his front steel drum flattening the bumpy dirt into a smooth path, camera tracks alongside gently",
+      "lines": [
+        {"speaker": "willi", "text": "本——早——上——好——"},
+        {"speaker": "willi", "text": "跟着我压平的小路走，慢慢来，别着急～"}
+      ],
+      "sfx": "压路机低沉的轰隆、泥土压平声"
+    },
+    {
+      "id": "s12", "duration": 9, "camera": "远景，本沿小路前进",
+      "keyframe": {"mode": "i2i", "refs": ["refs/char_ben_34.jpg", "refs/char_mice_34.jpg", "refs/scene_11.jpg"],
+        "prompt": "Wide shot: a smooth flattened path winds through the autumn construction site between orange trees and dirt mounds, Ben the golden-yellow excavator with two field mice in his bucket rolls happily along it, the path leads toward a red dump truck in the distance."},
+      "motion": "Ben rolls along the smooth winding path, the two mice in his bucket point ahead, autumn leaves swirl gently behind his wheels",
+      "lines": [{"speaker": "narrator", "text": "小路平平的、长长的，一直通到……一辆红色的翻斗车跟前。"}],
+      "sfx": "轮子平稳的滚动声"
+    },
+    {
+      "id": "s13", "duration": 10, "camera": "中景，琪琪倒树叶",
+      "keyframe": {"mode": "i2i", "refs": ["refs/char_kiki_34.jpg", "refs/scene_11.jpg"],
+        "prompt": "Kiki the red dump truck (red cab with smiling face, red dump bed, no ladder, no lights) at the autumn construction site, her dump bed raised up high and full of orange and golden autumn leaves just starting to pour out. Medium shot, playful."},
+      "motion": "Kiki the red dump truck tips her dump bed up and a big cascade of orange autumn leaves pours out into a soft fluffy pile, she giggles and wiggles",
+      "lines": [
+        {"speaker": "kiki", "text": "哗啦啦——树叶雨来咯！"},
+        {"speaker": "kiki", "text": "本，看看树叶堆下面藏着什么？"}
+      ],
+      "sfx": "树叶哗啦倾倒",
+      "foley_prompt": "Dry autumn leaves rustle and fall in a gentle shower."
+    },
+    {
+      "id": "s14", "duration": 9, "camera": "近景，在叶堆里挖",
+      "keyframe": {"mode": "i2i", "refs": ["refs/char_ben_34.jpg", "refs/scene_11.jpg"],
+        "prompt": "Close shot: Ben the golden-yellow excavator gently digs his bucket into a big fluffy pile of orange autumn leaves, a small shiny golden bell peeks out of the leaves. Warm autumn light."},
+      "motion": "Ben gently scoops into the leaf pile, leaves fly up softly, and he lifts up a little shiny golden bell in his bucket, the bell swings",
+      "lines": [
+        {"speaker": "ben", "text": "挖呀挖……咦？一个小铃铛！"},
+        {"speaker": "narrator", "text": "叮铃铃——铃铛一响，远处有人回答了。"}
+      ],
+      "sfx": "树叶翻动、清脆的小铃铛",
+      "foley_prompt": "Soft leaf rustle and a small metal bell that jingles when found among the leaves."
+    },
+    {
+      "id": "s15", "duration": 9, "camera": "中景，鲁迪登场",
+      "keyframe": {"mode": "i2i", "refs": ["refs/char_rudi_34.jpg", "refs/scene_11.jpg"],
+        "prompt": "Rudi the green wheel loader (wide low front shovel, smiling face) at the autumn construction site, holding a neat pile of round river stones in his front shovel, looking cheerful and strong. Medium shot."},
+      "motion": "Rudi the green wheel loader rolls forward and proudly lifts his wide shovel high, the round stones in it rattle gently, he nods with a big smile",
+      "lines": [
+        {"speaker": "rudi", "text": "嘿，本！铃铛找到啦？"},
+        {"speaker": "rudi", "text": "最后一条线索，要用耳朵听哦！"}
+      ],
+      "sfx": "石头哗啦、装载机液压声"
+    },
+    {
+      "id": "s16", "duration": 9, "camera": "近景，本在倾听",
+      "keyframe": {"mode": "i2i", "refs": ["refs/char_ben_34.jpg", "refs/char_mice_34.jpg", "refs/scene_11.jpg"],
+        "prompt": "Close shot: Ben the golden-yellow excavator and the two field mice in his bucket all hold very still with their eyes closed, listening carefully, tilting their heads, quiet autumn construction site behind them."},
+      "motion": "Ben and the two mice stay still, close their eyes and tilt their heads to listen, the mice's ears twitch, leaves drift gently",
+      "lines": [
+        {"speaker": "narrator", "text": "嘘——大家一起听……"},
+        {"speaker": "narrator", "text": "嘀嘟，嘀嘟，嘀嘟……"}
+      ],
+      "sfx": "远处由弱到强的轻柔消防车嘀嘟声（不刺耳）"
+    },
+    {
+      "id": "s17", "duration": 10, "camera": "中景，菲利克斯闪蓝灯带路",
+      "keyframe": {"mode": "i2i", "refs": ["refs/char_felix_34.jpg", "refs/scene_11.jpg"],
+        "prompt": "Felix the red fire truck (blue roof lights, silver ladder, smiling face) at the autumn birthday construction site, his blue lights glowing softly, he is turning to lead the way toward the big red bucket with a green bow in the background."},
+      "motion": "Felix the red fire truck's blue roof lights blink softly and slowly, he smiles, turns and drives toward the big red bucket with the green bow, as if saying follow me",
+      "lines": [
+        {"speaker": "felix", "text": "嘀嘟嘀嘟！本，跟我来！"},
+        {"speaker": "felix", "text": "大惊喜就在前面！"}
+      ],
+      "sfx": "柔和的嘀嘟声、轮子声"
+    },
+    {
+      "id": "s18", "duration": 9, "camera": "中景，回到生日场（同机位）",
+      "keyframe": {"mode": "reuse", "image": "refs/scene_25.jpg"},
+      "motion": "Ben rolls slowly back into the birthday yard and stops, looking at the big red bucket with the green bow, the two little mice run ahead excitedly, bunting flutters",
+      "lines": [
+        {"speaker": "narrator", "text": "转了一大圈，本又回到了幼儿园。"},
+        {"speaker": "ben", "text": "咦？这个大红桶……早上就在这儿吗？"}
+      ],
+      "sfx": "风吹彩旗"
+    },
+    {
+      "id": "s19", "duration": 10, "camera": "全景，惊喜！（复用全员同框）",
+      "keyframe": {"mode": "reuse", "image": "refs/scene_21.jpg"},
+      "motion": "all the vehicle friends cheer together around Ben, Karla the crane raises her hook high, the bunting flags wave, autumn leaves and a little confetti float in the air, everyone bounces happily",
+      "lines": [
+        {"speaker": "all", "text": "惊喜！生日快乐，本！"}
+      ],
+      "sfx": "欢呼、小号短奏"
+    },
+    {
+      "id": "s20", "duration": 9, "camera": "近景，本惊喜感动",
+      "keyframe": {"mode": "i2i", "refs": ["refs/char_ben_34.jpg", "refs/scene_21.jpg"],
+        "prompt": "Close-up of Ben the golden-yellow excavator, eyes wide and sparkling with surprise and joy, a big happy smile, colorful bunting and his blurred vehicle friends in the background at the birthday construction site."},
+      "motion": "Ben's eyes widen with surprise, then he breaks into a huge happy smile and bounces on his wheels, digger arm waving",
+      "lines": [
+        {"speaker": "ben", "text": "原来……你们一直在偷偷给我准备惊喜呀！"}
+      ],
+      "sfx": "开心的轻快弦乐"
+    },
+    {
+      "id": "s21", "duration": 10, "camera": "中景，卡拉吊起红桶",
+      "keyframe": {"mode": "i2i", "refs": ["refs/char_karla_34.jpg", "refs/scene_11.jpg"],
+        "prompt": "Same birthday construction-site scene as the reference: Karla the yellow tower crane's hook has lifted the big red bucket with the green bow a little off the ground, revealing underneath a round birthday cake made of packed ochre sand, decorated with autumn leaves and five little twig candles. Medium shot."},
+      "motion": "the crane hook slowly lifts the big red bucket upward, revealing the round sand birthday cake decorated with leaves and twig candles underneath, a little sand trickles down",
+      "lines": [
+        {"speaker": "kiki", "text": "当当当当——这是我们一起堆的沙土蛋糕！"},
+        {"speaker": "rudi", "text": "石头花边是我铲的！"}
+      ],
+      "sfx": "吊钩起升、沙子簌簌"
+    },
+    {
+      "id": "s22", "duration": 12, "camera": "全景，一起唱生日歌",
+      "keyframe": {"mode": "i2i", "refs": ["refs/scene_21.jpg"],
+        "prompt": "Same scene and characters as the reference, all the vehicle friends gathered in a cozy circle around a round sand birthday cake decorated with autumn leaves and twig candles, Ben in the middle, everyone smiling, warm golden afternoon light."},
+      "motion": "everyone sways gently left and right together as if singing, the bunting waves, Ben smiles in the middle, warm afternoon light",
+      "lines": [
+        {"speaker": "narrator", "text": "大家围成一个圈，一起唱起了生日歌。"}
+      ],
+      "music": "生日歌旋律（公有领域）用钢琴/口琴轻柔演奏 8 秒，可叠童声哼唱",
+      "sfx": ""
+    },
+    {
+      "id": "s23", "duration": 9, "camera": "近景，许愿吹蜡烛",
+      "keyframe": {"mode": "i2i", "refs": ["refs/char_ben_34.jpg", "refs/scene_11.jpg"],
+        "prompt": "Close shot: Ben the golden-yellow excavator with eyes closed making a birthday wish in front of the round sand cake with little twig candles, the two field mice beside the cake with paws together. Warm golden light."},
+      "motion": "Ben closes his eyes for a quiet wish, then gently blows, a soft swirl of autumn leaves lifts off the cake and floats away, the mice clap",
+      "lines": [
+        {"speaker": "narrator", "text": "本闭上眼睛，许了一个愿望，然后——呼！"}
+      ],
+      "sfx": "轻轻的吹气、树叶旋转"
+    },
+    {
+      "id": "s24", "duration": 10, "camera": "中景，本说出心里话",
+      "keyframe": {"mode": "i2i", "refs": ["refs/scene_21.jpg", "refs/char_ben_34.jpg"],
+        "prompt": "Same scene as the reference in warm late-afternoon golden light: Ben the golden-yellow excavator in the middle, smiling warmly at all his vehicle friends around him, the two field mice sitting on his digger bucket."},
+      "motion": "Ben looks around at each of his friends with a warm smile and gives a happy little nod, friends smile back, the light slowly turns golden",
+      "lines": [
+        {"speaker": "ben", "text": "谢谢大家！"},
+        {"speaker": "ben", "text": "我觉得，最好的生日礼物，就是和好朋友们在一起！"}
+      ],
+      "sfx": ""
+    },
+    {
+      "id": "s25", "duration": 9, "camera": "空镜，夜幕降临（复用晚安空景）",
+      "keyframe": {"mode": "reuse", "image": "refs/scene_15.jpg"},
+      "motion": "very slow gentle push-in on the night construction-site kindergarten, the moon glows, the warm lights in the wooden sheds flicker on one by one, a few stars twinkle",
+      "lines": [
+        {"speaker": "narrator", "text": "太阳下山了，月亮爬上来，车棚里的小灯一盏一盏亮了。"}
+      ],
+      "sfx": "蟋蟀、晚风"
+    },
+    {
+      "id": "s26", "duration": 10, "camera": "远景，大家回车棚",
+      "keyframe": {"mode": "i2i", "refs": ["refs/scene_15.jpg", "refs/char_kiki_34.jpg", "refs/char_willi_34.jpg"],
+        "prompt": "Same night scene as the reference: Kiki the red dump truck and Willi the blue road roller with purple beanie are slowly rolling into the warmly lit wooden sheds to sleep, moonlight, calm and cozy."},
+      "motion": "the vehicles roll slowly and quietly into their warm glowing sheds one after another, moonlight, calm and sleepy",
+      "lines": [
+        {"speaker": "narrator", "text": "玩了一整天，小车们一个一个开回车棚。"},
+        {"speaker": "kiki", "text": "晚安，本——"}
+      ],
+      "sfx": "很轻的轮子声"
+    },
+    {
+      "id": "s27", "duration": 10, "camera": "近景，本和田鼠入睡",
+      "keyframe": {"mode": "i2i", "refs": ["refs/scene_15.jpg", "refs/char_ben_34.jpg", "refs/char_mice_34.jpg"],
+        "prompt": "Inside a warmly lit wooden shed at night: Ben the golden-yellow excavator sleepily resting with half-closed eyes, the two little field mice curled up asleep inside his lowered digger bucket with the little golden bell, soft moonlight outside."},
+      "motion": "Ben's eyes slowly close, the two mice snuggle and breathe gently in his bucket, the shed's warm lamp dims softly",
+      "lines": [
+        {"speaker": "ben", "text": "晚安，好朋友们。今天是我最开心的生日。"}
+      ],
+      "sfx": "轻轻的呼吸、小铃铛极轻一声"
+    },
+    {
+      "id": "s28", "duration": 12, "camera": "大远景，月亮，结尾",
+      "keyframe": {"mode": "reuse", "image": "refs/scene_15.jpg"},
+      "motion": "very slow gentle tilt up from the quiet sleeping sheds to the bright moon and twinkling stars, everything calm and still",
+      "lines": [
+        {"speaker": "narrator", "text": "晚安，小挖掘机本。"},
+        {"speaker": "narrator", "text": "晚安，小朋友，祝你也做个甜甜的梦。"}
+      ],
+      "sfx": "八音盒尾奏"
+    }
+  ],
+  "music_plan": {
+    "bgm": "欧洲绘本风轻柔原声：木吉他+钢片琴+长笛，第1幕安静略带寂寞，第2-3幕轻快寻宝（小跳音），第4幕温暖欢快，第5幕八音盒摇篮曲。对白时自动闪避 -12dB。",
+    "loudness": "-16 LUFS integrated, true peak -1.5 dB"
+  }
+}

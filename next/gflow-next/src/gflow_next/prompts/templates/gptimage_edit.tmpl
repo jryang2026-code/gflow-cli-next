@@ -1,0 +1,9 @@
+{{!-- gpt-image edit (fix-up for an NB3 keyframe: remove a duplicated prop, fix paws, remove a gift box). Use a mask when the region is known.
+     OpenAI: "change only X" + list what to preserve; repeat the preserve list on each iteration; for pixel-exact regions composite the approved edit back onto the original. --}}
+Inputs:
+Image 1: the approved keyframe to edit.
+{{#mask}}Mask: the area to change ({{mask_region_words}}).{{/mask}}
+Change only: {{single_change}}.
+{{#replacement}}Fill that area with: {{replacement}}, matching the surrounding colored-pencil and watercolor texture.{{/replacement}}
+Preserve exactly: {{keep_list}}; the composition, camera angle, lighting, paper texture and line style of Image 1.
+Do not add anything new.

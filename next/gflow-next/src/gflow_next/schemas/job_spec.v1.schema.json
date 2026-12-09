@@ -1,0 +1,129 @@
+{
+  "$defs": {
+    "Cost": {
+      "additionalProperties": false,
+      "properties": {
+        "unit": {
+          "default": "flow_credits",
+          "enum": [
+            "flow_credits",
+            "usd_micros",
+            "none"
+          ],
+          "title": "Unit",
+          "type": "string"
+        },
+        "amount": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Amount",
+          "type": "integer"
+        }
+      },
+      "title": "Cost",
+      "type": "object"
+    },
+    "Reference": {
+      "additionalProperties": false,
+      "properties": {
+        "asset_id": {
+          "minLength": 1,
+          "title": "Asset Id",
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 1,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "role": {
+          "enum": [
+            "portrait",
+            "body",
+            "scene",
+            "image_ref",
+            "start_frame",
+            "end_frame"
+          ],
+          "title": "Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "asset_id",
+        "revision",
+        "role"
+      ],
+      "title": "Reference",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "kind": {
+      "const": "job_spec",
+      "default": "job_spec",
+      "title": "Kind",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "job_id": {
+      "minLength": 1,
+      "title": "Job Id",
+      "type": "string"
+    },
+    "shot_id": {
+      "minLength": 1,
+      "title": "Shot Id",
+      "type": "string"
+    },
+    "stage": {
+      "enum": [
+        "keyframe",
+        "visual_qa",
+        "video",
+        "upscale",
+        "assemble"
+      ],
+      "title": "Stage",
+      "type": "string"
+    },
+    "input_digest": {
+      "pattern": "^[a-f0-9]{64}$",
+      "title": "Input Digest",
+      "type": "string"
+    },
+    "depends_on": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Depends On",
+      "type": "array"
+    },
+    "references": {
+      "items": {
+        "$ref": "#/$defs/Reference"
+      },
+      "title": "References",
+      "type": "array"
+    },
+    "max_cost": {
+      "$ref": "#/$defs/Cost"
+    }
+  },
+  "required": [
+    "job_id",
+    "shot_id",
+    "stage",
+    "input_digest"
+  ],
+  "title": "JobSpec",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gflow-next/job_spec.v1.schema.json"
+}

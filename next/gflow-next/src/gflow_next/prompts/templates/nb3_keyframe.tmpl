@@ -1,0 +1,30 @@
+{{!-- NB3 keyframe (gflow image i2i --model nano3 --aspect 16:9). One paragraph per block, blank blocks dropped. --}}
+{{!-- 1. REFERENCE ROLES — one sentence per --ref, in the exact --ref order. Required whenever refs > 0. --}}
+{{#refs}}Image {{n}} is {{label}} — use it only for {{use_only_for}}. {{/refs}}
+
+{{!-- 2. SHOT — size, angle, composition, aspect. Required. --}}
+A {{shot_size_words}}, {{angle_words}}{{#lens_feel}}, {{lens_feel}}{{/lens_feel}}, 16:9 frame. {{composition}}
+
+{{!-- 3. CAST — canonical descriptor at first mention + position + pose/action + expression. Required if cast > 0. --}}
+{{#cast}}{{canonical_descriptor}}, {{position}}, {{action}}, {{expression}}. {{/cast}}
+[[if cast_count]]Exactly {{cast_count_words}} characters: {{cast_names}}.[[/if]]
+
+{{!-- 4. PROPS IN FRAME — count + descriptor + position + size anchor + confusable disambiguator when shot_size >= medium. --}}
+{{#props_in_frame}}{{count_words}} {{canonical_descriptor}}, {{position}}, {{size_anchor}}{{#disambiguator}} — {{disambiguator}}{{/disambiguator}}. {{/props_in_frame}}
+{{#props_offscreen}}The camera is framed so that {{short_descriptor}} is outside the frame. {{/props_offscreen}}
+{{#inset}}On the {{prop_name}} there is only {{inset_content}}; the rest of the paper is plain cream.{{/inset}}
+
+{{!-- 5. SET — geometry paragraph for shots >= medium_wide unless the shot lists background_elements; otherwise one background sentence (close: 'Behind X, softly blurred: …'). --}}
+[[if show_geometry]]Setting: {{set.canonical_descriptor}}. {{set.geometry_paragraph}}[[/if]]
+{{background_sentence}}
+{{light}}
+
+{{!-- 6. INVARIANT LOCKS — each visible character's invariants + triggered corrections (positive phrase). --}}
+{{#locks}}{{phrase}}. {{/locks}}
+
+{{!-- 7. STYLE BIBLE — verbatim medium_descriptor (includes palette). Add line_descriptor only when a vehicle without a face-bearing canonical descriptor is in frame. --}}
+{{style.medium_descriptor}}
+
+{{!-- 8. KEEP + AVOID — keep clause when a plate is the base; Avoid = global_exclusions + triggered exclusions, nouns only, <= 8. --}}
+[[if base_plate]]Keep the layout, camera position and lighting of Image {{plate_n}}; change only what is described above.[[/if]]
+Avoid: {{avoid_list}}.

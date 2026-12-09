@@ -1,0 +1,36 @@
+[project]
+name = "gflow-next"
+version = "0.1.0"
+description = "Offline planning layer for gflow: cards, prompt compiler, lint and route dry-run for picture-book episodes."
+requires-python = ">=3.11"
+license = { text = "MIT" }
+# Upstream gflow-cli is NOT a Python dependency. Adapters reach it only through
+# the `gflow` CLI in a subprocess (see adapters/upstream.py), which keeps this
+# package free of playwright/mcp and of upstream internals.
+dependencies = [
+    "click>=8.2.0",
+    "pydantic>=2.7,<3",
+    "pyyaml>=6.0",
+    "jsonschema>=4",
+]
+
+[project.scripts]
+gflow-next = "gflow_next.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8.0.0"]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gflow_next"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"

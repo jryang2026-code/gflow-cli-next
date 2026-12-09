@@ -1,0 +1,300 @@
+{
+  "$defs": {
+    "UiAuthorization": {
+      "additionalProperties": false,
+      "properties": {
+        "max_submits": {
+          "default": 0,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Max Submits",
+          "type": "integer"
+        },
+        "max_credits": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Max Credits",
+          "type": "integer"
+        }
+      },
+      "title": "UiAuthorization",
+      "type": "object"
+    },
+    "UiFile": {
+      "additionalProperties": false,
+      "properties": {
+        "relative_path": {
+          "minLength": 1,
+          "title": "Relative Path",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "role": {
+          "minLength": 1,
+          "title": "Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "relative_path",
+        "sha256",
+        "role"
+      ],
+      "title": "UiFile",
+      "type": "object"
+    },
+    "UiInputs": {
+      "additionalProperties": false,
+      "properties": {
+        "operation": {
+          "minLength": 1,
+          "title": "Operation",
+          "type": "string"
+        },
+        "media_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Media Ids",
+          "type": "array"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/UiFile"
+          },
+          "title": "Files",
+          "type": "array"
+        },
+        "prompt_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prompt Ref"
+        },
+        "settings": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": "Settings",
+          "type": "object"
+        }
+      },
+      "required": [
+        "operation"
+      ],
+      "title": "UiInputs",
+      "type": "object"
+    },
+    "UiScope": {
+      "additionalProperties": false,
+      "properties": {
+        "host": {
+          "default": "flow.google.com",
+          "enum": [
+            "flow.google.com",
+            "labs.google"
+          ],
+          "title": "Host",
+          "type": "string"
+        },
+        "project_id": {
+          "minLength": 1,
+          "title": "Project Id",
+          "type": "string"
+        },
+        "account_binding_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Account Binding Id"
+        },
+        "expected_surface": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Surface"
+        }
+      },
+      "required": [
+        "project_id"
+      ],
+      "title": "UiScope",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "kind": {
+      "const": "needs_ui_action",
+      "default": "needs_ui_action",
+      "title": "Kind",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "task_id": {
+      "minLength": 1,
+      "title": "Task Id",
+      "type": "string"
+    },
+    "job_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Job Id"
+    },
+    "attempt_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Attempt Id"
+    },
+    "run_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Run Id"
+    },
+    "reason": {
+      "enum": [
+        "selector_drift",
+        "capability_discovery",
+        "visual_qa",
+        "reconcile"
+      ],
+      "title": "Reason",
+      "type": "string"
+    },
+    "intent": {
+      "enum": [
+        "inspect",
+        "prepare",
+        "execute",
+        "reconcile"
+      ],
+      "title": "Intent",
+      "type": "string"
+    },
+    "phase": {
+      "enum": [
+        "not_sent",
+        "sending",
+        "accepted",
+        "unknown"
+      ],
+      "title": "Phase",
+      "type": "string"
+    },
+    "scope": {
+      "$ref": "#/$defs/UiScope"
+    },
+    "inputs": {
+      "$ref": "#/$defs/UiInputs"
+    },
+    "allowed_actions": {
+      "items": {
+        "enum": [
+          "inspect",
+          "screenshot",
+          "upload",
+          "bind_reference",
+          "set_settings",
+          "save_entity",
+          "submit"
+        ],
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Allowed Actions",
+      "type": "array"
+    },
+    "authorization": {
+      "$ref": "#/$defs/UiAuthorization"
+    },
+    "expires_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expires At"
+    }
+  },
+  "required": [
+    "task_id",
+    "reason",
+    "intent",
+    "phase",
+    "scope",
+    "inputs",
+    "allowed_actions"
+  ],
+  "title": "UiTask",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gflow-next/ui_task.v1.schema.json"
+}

@@ -1,0 +1,820 @@
+{
+  "$defs": {
+    "Beat": {
+      "additionalProperties": false,
+      "properties": {
+        "t0": {
+          "minimum": 0,
+          "title": "T0",
+          "type": "number"
+        },
+        "t1": {
+          "title": "T1",
+          "type": "number"
+        },
+        "action": {
+          "title": "Action",
+          "type": "string"
+        },
+        "camera": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Camera"
+        },
+        "sfx": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sfx"
+        }
+      },
+      "required": [
+        "t0",
+        "t1",
+        "action"
+      ],
+      "title": "Beat",
+      "type": "object"
+    },
+    "CameraMove": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "default": "static",
+          "enum": [
+            "static",
+            "push_in",
+            "pull_out",
+            "pan_left",
+            "pan_right",
+            "tilt_up",
+            "tilt_down",
+            "track_left",
+            "track_right",
+            "crane_up",
+            "crane_down",
+            "arc_left",
+            "arc_right",
+            "follow"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "speed": {
+          "default": "slow",
+          "enum": [
+            "very_slow",
+            "slow",
+            "moderate"
+          ],
+          "title": "Speed",
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target"
+        },
+        "sentence": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sentence"
+        }
+      },
+      "title": "CameraMove",
+      "type": "object"
+    },
+    "CastInShot": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Position"
+        },
+        "facing": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Facing"
+        },
+        "scale": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scale"
+        },
+        "expression": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expression"
+        },
+        "action": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Action"
+        },
+        "speaking": {
+          "default": false,
+          "title": "Speaking",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "CastInShot",
+      "type": "object"
+    },
+    "Correction": {
+      "additionalProperties": false,
+      "properties": {
+        "failure": {
+          "title": "Failure",
+          "type": "string"
+        },
+        "positive": {
+          "title": "Positive",
+          "type": "string"
+        },
+        "trigger": {
+          "default": "always",
+          "title": "Trigger",
+          "type": "string"
+        },
+        "exclusion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Exclusion"
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Evidence"
+        },
+        "verified": {
+          "default": "untested",
+          "enum": [
+            "verified",
+            "plausible",
+            "untested"
+          ],
+          "title": "Verified",
+          "type": "string"
+        }
+      },
+      "required": [
+        "failure",
+        "positive"
+      ],
+      "title": "Correction",
+      "type": "object"
+    },
+    "Keyframe": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "reuse",
+            "i2i",
+            "t2i",
+            "composite"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "image": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Image"
+        },
+        "refs": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/RefSpec"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Refs"
+        },
+        "extra_refs": {
+          "items": {
+            "$ref": "#/$defs/RefSpec"
+          },
+          "title": "Extra Refs",
+          "type": "array"
+        },
+        "model": {
+          "default": "nano3",
+          "enum": [
+            "nano3",
+            "nano2",
+            "nano-pro",
+            "gpt-image"
+          ],
+          "title": "Model",
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "title": "Keyframe",
+      "type": "object"
+    },
+    "Line": {
+      "additionalProperties": false,
+      "properties": {
+        "speaker": {
+          "title": "Speaker",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "delivery": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delivery"
+        },
+        "text_en": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text En"
+        }
+      },
+      "required": [
+        "speaker",
+        "text"
+      ],
+      "title": "Line",
+      "type": "object"
+    },
+    "PropInShot": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Position"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "State"
+        },
+        "role": {
+          "default": "static",
+          "enum": [
+            "static",
+            "acts",
+            "carried"
+          ],
+          "title": "Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "PropInShot",
+      "type": "object"
+    },
+    "RefSpec": {
+      "additionalProperties": false,
+      "description": "An explicit reference in a shot (R4 `ref_image`, used for keyframe.extra_refs / refs).",
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "role": {
+          "default": "identity",
+          "enum": [
+            "identity",
+            "turnaround",
+            "expression",
+            "geometry",
+            "dressing",
+            "style",
+            "pose",
+            "first_frame",
+            "last_frame"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        },
+        "use_only_for": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Only For"
+        },
+        "view": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "View"
+        },
+        "background": {
+          "default": "plain",
+          "enum": [
+            "plain",
+            "scene",
+            "chroma"
+          ],
+          "title": "Background",
+          "type": "string"
+        },
+        "flow_media_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Flow Media Id"
+        },
+        "approved": {
+          "default": false,
+          "title": "Approved",
+          "type": "boolean"
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sha256"
+        }
+      },
+      "title": "RefSpec",
+      "type": "object"
+    },
+    "VideoSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "default": "omni-1.2-flash",
+          "enum": [
+            "omni-1.2-flash",
+            "veo-lite",
+            "veo-lite-lp"
+          ],
+          "title": "Model",
+          "type": "string"
+        },
+        "mode": {
+          "default": "i2v",
+          "enum": [
+            "i2v",
+            "r2v",
+            "frames"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "continuous": {
+          "default": true,
+          "title": "Continuous",
+          "type": "boolean"
+        },
+        "end_frame": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Frame"
+        }
+      },
+      "title": "VideoSpec",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "duration": {
+      "maximum": 15,
+      "minimum": 3,
+      "title": "Duration",
+      "type": "integer"
+    },
+    "set": {
+      "title": "Set",
+      "type": "string"
+    },
+    "setup": {
+      "title": "Setup",
+      "type": "string"
+    },
+    "time_of_day": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Time Of Day"
+    },
+    "shot_size": {
+      "enum": [
+        "extreme_wide",
+        "wide",
+        "full",
+        "medium_wide",
+        "medium",
+        "medium_close",
+        "close",
+        "extreme_close",
+        "insert"
+      ],
+      "title": "Shot Size",
+      "type": "string"
+    },
+    "angle": {
+      "default": "eye_level",
+      "enum": [
+        "eye_level",
+        "low",
+        "high",
+        "top_down",
+        "worms_eye",
+        "over_shoulder",
+        "pov"
+      ],
+      "title": "Angle",
+      "type": "string"
+    },
+    "lens_feel": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Lens Feel"
+    },
+    "camera_move": {
+      "$ref": "#/$defs/CameraMove"
+    },
+    "cast": {
+      "items": {
+        "$ref": "#/$defs/CastInShot"
+      },
+      "title": "Cast",
+      "type": "array"
+    },
+    "extras_allowed": {
+      "default": false,
+      "title": "Extras Allowed",
+      "type": "boolean"
+    },
+    "props_in_frame": {
+      "items": {
+        "$ref": "#/$defs/PropInShot"
+      },
+      "title": "Props In Frame",
+      "type": "array"
+    },
+    "props_offscreen": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Props Offscreen",
+      "type": "array"
+    },
+    "emotion": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Emotion"
+    },
+    "composition": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Composition"
+    },
+    "background_elements": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Background Elements",
+      "type": "array"
+    },
+    "focus": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Focus"
+    },
+    "keyframe": {
+      "$ref": "#/$defs/Keyframe"
+    },
+    "video": {
+      "$ref": "#/$defs/VideoSpec"
+    },
+    "beats": {
+      "items": {
+        "$ref": "#/$defs/Beat"
+      },
+      "minItems": 1,
+      "title": "Beats",
+      "type": "array"
+    },
+    "lines": {
+      "items": {
+        "$ref": "#/$defs/Line"
+      },
+      "title": "Lines",
+      "type": "array"
+    },
+    "ambience": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ambience"
+    },
+    "sfx": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sfx"
+    },
+    "shot_corrections": {
+      "items": {
+        "$ref": "#/$defs/Correction"
+      },
+      "title": "Shot Corrections",
+      "type": "array"
+    },
+    "needs_alpha": {
+      "default": false,
+      "title": "Needs Alpha",
+      "type": "boolean"
+    },
+    "draft": {
+      "default": false,
+      "title": "Draft",
+      "type": "boolean"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+    },
+    "source": {
+      "additionalProperties": true,
+      "title": "Source",
+      "type": "object"
+    }
+  },
+  "required": [
+    "id",
+    "duration",
+    "set",
+    "setup",
+    "shot_size",
+    "keyframe",
+    "beats"
+  ],
+  "title": "ShotSpec",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gflow-next/shot_spec.v1.schema.json"
+}

@@ -1,0 +1,25 @@
+# Compile targets. `template` is a file in this directory; `kind` decides which context
+# the compiler builds; `lint` lists the lint_rules.yaml `applies` tags; `length` is
+# [target_min, target_max, hard_max] in characters (R4_templates/README.md);
+# `ref_cap` is the conservative per-prompt reference limit the compiler/lint enforce
+# (Omni: 6 per the Omni API docs although gflow's catalog says 7 — R4 §1.3 C6).
+version: 1
+targets:
+  nb3_keyframe:        {template: nb3_keyframe.tmpl,        kind: keyframe,  model: flow_nano_banana_3, lint: [kf],          length: [700, 1200, 1400], ref_cap: 14}
+  nb3_layer_character: {template: nb3_layer_character.tmpl, kind: layer_character, model: flow_nano_banana_3, lint: [layer], length: [700, 1200, 1400], ref_cap: 14}
+  nb3_layer_set:       {template: nb3_layer_set.tmpl,       kind: layer_set, model: flow_nano_banana_3, lint: [layer],       length: [700, 1200, 1400], ref_cap: 14}
+  nb3_layer_prop:      {template: nb3_layer_prop.tmpl,      kind: layer_prop, model: flow_nano_banana_3, lint: [layer],      length: [600, 1100, 1400],  ref_cap: 14}
+  nb3_fix_edit:        {template: nb3_fix_edit.tmpl,        kind: edit,      model: flow_nano_banana_3, lint: [edit],        length: [200, 500, 800],  ref_cap: 14}
+  omni:                {template: video_omni.tmpl,          kind: video,     model: flow_omni_1_2_flash, lint: [omni],       length: [500, 1100, 1400], ref_cap: 6}
+  veo:                 {template: video_veo.tmpl,           kind: video,     model: flow_veo_3_1_lite,  lint: [veo],         length: [500, 1200, 1400], ref_cap: 3}
+  gptimage_keyframe:   {template: gptimage_keyframe.tmpl,   kind: keyframe,  model: openai_gpt_image_2_6_sunburst, lint: [gpt], length: [600, 1300, 1800], ref_cap: 16}
+  gptimage_layer:      {template: gptimage_layer.tmpl,      kind: layer_any, model: openai_gpt_image_2_6_sunburst, lint: [gpt, layer], length: [600, 1200, 1800], ref_cap: 16}
+  gptimage_edit:       {template: gptimage_edit.tmpl,       kind: edit,      model: openai_gpt_image_2_6_sunburst, lint: [edit], length: [200, 600, 900], ref_cap: 16}
+aliases:
+  nb3: nb3_keyframe
+  keyframe: nb3_keyframe
+  video_omni: omni
+  omni-1.2-flash: omni
+  video_veo: veo
+  veo-lite: veo
+  gptimage: gptimage_keyframe

@@ -1,0 +1,262 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gflow-next/R4_cards.schema.json",
+  "title": "gflow-next production cards (style / character / set / prop / shot)",
+  "description": "R4 draft. Structured source of truth for the prompt compiler. Every *_descriptor string is CANONICAL: the compiler copies it byte-for-byte, never paraphrases it. Prompts are compiled in English. See R4_prompting.md §4 and R4_cards.example.json.",
+  "type": "object",
+  "required": ["schema_version", "style_bible", "characters", "sets", "props", "shots"],
+  "properties": {
+    "schema_version": { "const": "r4-0.1" },
+    "style_bible": { "$ref": "#/$defs/style_bible" },
+    "characters": { "type": "object", "additionalProperties": { "$ref": "#/$defs/character_card" } },
+    "sets": { "type": "object", "additionalProperties": { "$ref": "#/$defs/set_card" } },
+    "props": { "type": "object", "additionalProperties": { "$ref": "#/$defs/prop_card" } },
+    "shots": { "type": "array", "items": { "$ref": "#/$defs/shot" } }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,31}$" },
+
+    "ref_image": {
+      "type": "object",
+      "description": "One reference image. 'role' tells the compiler how to label it in the prompt (Image N is ... use it only for ...).",
+      "required": ["path", "role"],
+      "properties": {
+        "path": { "type": "string" },
+        "flow_media_id": { "type": ["string", "null"], "description": "Cached Flow media UUID after first upload (asset identity only, NOT scene coherence)." },
+        "role": { "enum": ["identity", "turnaround", "expression", "geometry", "dressing", "style", "pose", "first_frame", "last_frame"] },
+        "view": { "type": "string", "description": "e.g. three_quarter_left, front, side_right, top_down, wide_A" },
+        "background": { "enum": ["plain", "scene", "chroma"], "default": "plain" },
+        "use_only_for": { "type": "string", "description": "Short clause appended to the label, e.g. 'Ben's body shape, colours and face only; ignore its background and pose'." },
+        "approved": { "type": "boolean", "default": false }
+      }
+    },
+
+    "correction": {
+      "type": "object",
+      "description": "A known failure and the verified fix phrase. 'positive' goes in the body of the prompt; 'exclusion' (noun phrase, no verbs) may go in the Avoid list. 'evidence' cites the shot/take where it was observed.",
+      "required": ["failure", "positive"],
+      "properties": {
+        "failure": { "type": "string" },
+        "trigger": { "type": "string", "description": "When to inject: always | shot_size>=medium | when_paws_visible | when_in_frame | video_only ..." },
+        "positive": { "type": "string" },
+        "exclusion": { "type": "string" },
+        "evidence": { "type": "string" },
+        "verified": { "enum": ["verified", "plausible", "untested"], "default": "untested" }
+      }
+    },
+
+    "style_bible": {
+      "type": "object",
+      "required": ["medium_descriptor", "palette_descriptor", "motion_descriptor", "language"],
+      "properties": {
+        "medium_descriptor": { "type": "string", "maxLength": 260, "description": "Canonical medium sentence, repeated verbatim in every image prompt. No film formats, no 'cinematic'." },
+        "palette_descriptor": { "type": "string", "maxLength": 160 },
+        "line_descriptor": { "type": "string", "maxLength": 120 },
+        "lighting_default": { "type": "string", "maxLength": 120 },
+        "video_style_anchor": { "type": "string", "maxLength": 200, "description": "Short form for i2v: 'Keep the ... look of the first frame'." },
+        "motion_descriptor": { "type": "string", "maxLength": 160 },
+        "global_exclusions": { "type": "array", "items": { "type": "string" }, "maxItems": 8, "description": "Artefact nouns only (text, letters, watermark ...). Never actions." },
+        "dialogue_policy": { "enum": ["dub_later", "native"], "default": "dub_later" },
+        "language": { "const": "en" },
+        "chroma_key_hex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "description": "Key colour for layered assets; lint checks it against every entity palette." }
+      }
+    },
+
+    "character_card": {
+      "type": "object",
+      "required": ["name", "canonical_descriptor", "short_descriptor", "invariants", "refs"],
+      "properties": {
+        "name": { "type": "string", "description": "English proper name used in prompts (Ben). Must be unique and must not be a common noun used elsewhere." },
+        "name_zh": { "type": "string" },
+        "kind": { "enum": ["vehicle", "animal", "human", "object_character"] },
+        "canonical_descriptor": { "type": "string", "maxLength": 260, "description": "Full verbatim description used at first mention in image prompts." },
+        "short_descriptor": { "type": "string", "maxLength": 120, "description": "Verbatim short form for video prompts and crowded image prompts." },
+        "invariants": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["feature", "phrase"],
+            "properties": {
+              "feature": { "type": "string" },
+              "phrase": { "type": "string", "description": "Positive countable phrase: 'exactly four round black rubber wheels'." },
+              "count": { "type": ["integer", "null"] },
+              "inject_when": { "type": "string", "default": "always", "description": "always | visible | video_only | shot_size>=medium" }
+            }
+          }
+        },
+        "part_lexicon": {
+          "type": "object",
+          "description": "Unique nouns for body parts so they never collide with prop nouns (Ben's 'digger scoop' vs the prop 'pail').",
+          "additionalProperties": { "type": "string" }
+        },
+        "palette": { "type": "array", "items": { "type": "string" } },
+        "expressions": { "type": "object", "additionalProperties": { "type": "string" } },
+        "must_not_change": { "type": "array", "items": { "type": "string" } },
+        "corrections": { "type": "array", "items": { "$ref": "#/$defs/correction" } },
+        "refs": { "type": "array", "items": { "$ref": "#/$defs/ref_image" }, "minItems": 1 },
+        "flow_entity": {
+          "type": ["object", "null"],
+          "properties": { "entity_id": { "type": "string" }, "project_id": { "type": "string" }, "voice": { "type": "string" } }
+        },
+        "voice": { "type": "object", "description": "Dub voice (paoma-dub cast_voices), not used in visual prompts." }
+      }
+    },
+
+    "set_card": {
+      "type": "object",
+      "required": ["name", "canonical_descriptor", "geometry_paragraph", "setups"],
+      "properties": {
+        "name": { "type": "string" },
+        "canonical_descriptor": { "type": "string", "maxLength": 220 },
+        "geometry_paragraph": { "type": "string", "maxLength": 420, "description": "Fixed paragraph naming elements left to right and the light direction. Repeated verbatim whenever the set is wide/medium." },
+        "light": { "type": "string" },
+        "time_of_day_variants": { "type": "object", "additionalProperties": { "type": "string" } },
+        "fixed_props": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["prop", "position"],
+            "properties": {
+              "prop": { "type": "string", "description": "props key" },
+              "position": { "type": "string", "description": "e.g. 'far left of the yard, on its wooden pallet'" },
+              "size_anchor": { "type": "string", "description": "e.g. 'about as tall as Ben'" }
+            }
+          }
+        },
+        "setups": {
+          "type": "object",
+          "description": "Named camera setups (A_WIDE, B_MED_BEN ...). Each points at an approved plate so every shot of that setup reuses the same geometry reference.",
+          "additionalProperties": {
+            "type": "object", "required": ["plate"],
+            "properties": {
+              "plate": { "$ref": "#/$defs/ref_image" },
+              "camera": { "type": "string" },
+              "visible_fixed_props": { "type": "array", "items": { "type": "string" } },
+              "offscreen_fixed_props": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "axis": { "type": "string", "description": "180-degree rule: who owns frame-left / direction of travel." },
+        "corrections": { "type": "array", "items": { "$ref": "#/$defs/correction" } }
+      }
+    },
+
+    "prop_card": {
+      "type": "object",
+      "required": ["name", "canonical_descriptor", "short_descriptor", "count_policy"],
+      "properties": {
+        "name": { "type": "string", "description": "Unique head noun used in all prompts ('giant red pail'). Lint forbids its head noun from being used for any other entity in the same prompt." },
+        "name_zh": { "type": "string" },
+        "canonical_descriptor": { "type": "string", "maxLength": 240 },
+        "short_descriptor": { "type": "string", "maxLength": 100 },
+        "count_policy": { "enum": ["exactly_one", "exactly_n", "any"], "default": "exactly_one" },
+        "count": { "type": "integer", "minimum": 1 },
+        "size_anchor": { "type": "string" },
+        "states": { "type": "object", "description": "State-keyed descriptors (closed / lifted / revealed). A prop that changes state needs one ref per state.", "additionalProperties": { "type": "string" } },
+        "confusables": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["looks_like", "disambiguator"],
+            "properties": {
+              "looks_like": { "type": "string" },
+              "disambiguator": { "type": "string", "description": "Visible features that separate it, phrased positively." },
+              "exclusion": { "type": "string" }
+            }
+          }
+        },
+        "carries_text": { "type": "boolean", "default": false },
+        "inset_content": { "type": "string", "description": "For drawings/maps: the ONLY things drawn on it." },
+        "behaviour_in_video": { "enum": ["static", "acts", "carried"], "default": "static" },
+        "refs": { "type": "array", "items": { "$ref": "#/$defs/ref_image" } },
+        "corrections": { "type": "array", "items": { "$ref": "#/$defs/correction" } }
+      }
+    },
+
+    "cast_in_shot": {
+      "type": "object", "required": ["id"],
+      "properties": {
+        "id": { "type": "string" },
+        "position": { "type": "string", "description": "frame position: left third / centre / right third / foreground / background" },
+        "facing": { "type": "string" },
+        "scale": { "type": "string", "description": "e.g. fills right two-thirds, small in background" },
+        "expression": { "type": "string" },
+        "speaking": { "type": "boolean", "default": false }
+      }
+    },
+
+    "beat": {
+      "type": "object", "required": ["t0", "t1", "action"],
+      "properties": {
+        "t0": { "type": "number", "minimum": 0 },
+        "t1": { "type": "number" },
+        "action": { "type": "string", "description": "Present tense, one visible action per beat, uses names/short descriptors, never names a static prop as a movement destination." },
+        "camera": { "type": "string" },
+        "sfx": { "type": "string" }
+      }
+    },
+
+    "shot": {
+      "type": "object",
+      "required": ["id", "duration", "set", "setup", "shot_size", "angle", "camera_move", "cast", "keyframe", "beats"],
+      "properties": {
+        "id": { "type": "string" },
+        "duration": { "type": "integer", "minimum": 3, "maximum": 15 },
+        "set": { "type": "string" },
+        "setup": { "type": "string", "description": "key into sets[set].setups" },
+        "time_of_day": { "type": "string" },
+        "shot_size": { "enum": ["extreme_wide", "wide", "full", "medium_wide", "medium", "medium_close", "close", "extreme_close", "insert"] },
+        "angle": { "enum": ["eye_level", "low", "high", "top_down", "worms_eye", "over_shoulder", "pov"] },
+        "lens_feel": { "type": "string", "description": "optional: 'wide-angle', 'shallow depth of field' (no film stock names)" },
+        "camera_move": {
+          "type": "object", "required": ["type"],
+          "properties": {
+            "type": { "enum": ["static", "push_in", "pull_out", "pan_left", "pan_right", "tilt_up", "tilt_down", "track_left", "track_right", "crane_up", "crane_down", "arc_left", "arc_right", "follow"] },
+            "speed": { "enum": ["very_slow", "slow", "moderate"], "default": "slow" },
+            "target": { "type": "string" }
+          }
+        },
+        "cast": { "type": "array", "items": { "$ref": "#/$defs/cast_in_shot" } },
+        "extras_allowed": { "type": "boolean", "default": false },
+        "props_in_frame": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["id"],
+            "properties": {
+              "id": { "type": "string" },
+              "position": { "type": "string" },
+              "state": { "type": "string" },
+              "role": { "enum": ["static", "acts", "carried"], "default": "static" }
+            }
+          }
+        },
+        "props_offscreen": { "type": "array", "items": { "type": "string" }, "description": "Fixed props of the set that must NOT be in this frame (compiler writes a framing clause, not just a negation)." },
+        "emotion": { "type": "string" },
+        "keyframe": {
+          "type": "object", "required": ["mode"],
+          "properties": {
+            "mode": { "enum": ["reuse", "i2i", "t2i", "composite"] },
+            "image": { "type": "string" },
+            "extra_refs": { "type": "array", "items": { "$ref": "#/$defs/ref_image" } },
+            "model": { "enum": ["nano3", "nano2", "nano-pro", "gpt-image"], "default": "nano3" },
+            "notes": { "type": "string" }
+          }
+        },
+        "video": {
+          "type": "object",
+          "properties": {
+            "model": { "enum": ["omni-1.2-flash", "veo-lite", "veo-lite-lp"], "default": "omni-1.2-flash" },
+            "mode": { "enum": ["i2v", "r2v", "frames"], "default": "i2v" },
+            "continuous": { "type": "boolean", "default": true },
+            "end_frame": { "type": ["string", "null"] }
+          }
+        },
+        "beats": { "type": "array", "items": { "$ref": "#/$defs/beat" }, "minItems": 1 },
+        "lines": {
+          "type": "array",
+          "items": { "type": "object", "required": ["speaker", "text"], "properties": { "speaker": { "type": "string" }, "text": { "type": "string" }, "delivery": { "type": "string" } } }
+        },
+        "ambience": { "type": "string" },
+        "sfx": { "type": "string" },
+        "shot_corrections": { "type": "array", "items": { "$ref": "#/$defs/correction" } }
+      }
+    }
+  }
+}
