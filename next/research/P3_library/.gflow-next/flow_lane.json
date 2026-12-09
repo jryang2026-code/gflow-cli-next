@@ -1,9 +1,0 @@
-{
-  "kind": "flow_lane",
-  "last_submit_at": 1796841635.808301,
-  "backoff_until": 0.0,
-  "abnormal_streak": 0,
-  "paused": false,
-  "submits": 1,
-  "last_job": "ego-nb3:nb3-character-run.png"
-}

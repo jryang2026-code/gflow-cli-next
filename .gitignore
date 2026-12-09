@@ -143,3 +143,6 @@ sharpit-junit.xml
 docs/superpowers/plans/
 docs/superpowers/specs/
 docs/superpowers/spikes/
+
+# gflow-next runtime state
+.gflow-next/
