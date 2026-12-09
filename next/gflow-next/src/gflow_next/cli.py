@@ -12,6 +12,8 @@ import click
 from . import __version__
 from .assets.cards import CardLibrary
 from .assets.importer import import_episode
+from .cli_compose import compose_cmd
+from .cli_cu import cu
 from .contracts import ContractError, export_schemas
 from .contracts.shot import ShotSpec
 from .episode import EpisodeSource, legacy_keyframe_prompt, legacy_keyframe_refs, legacy_video_prompt
@@ -333,6 +335,10 @@ def plan_cmd(production: Path, library: Path | None, policy: Path | None, regist
     click.echo(f"\n{len(plan.shots)} shots · keyframes: {t['keyframe_generate']} new, {t['keyframe_reuse']} reused · "
                f"video {t['video_by_model']} · {t['flow_credits']} Flow credits · "
                f"{t['lint_blocked']}/{t['prompts_compiled']} prompts blocked by lint")
+    est = t.get("estimates") or {}
+    if est:  # P1: both passes, whatever --policy quality was
+        click.echo(f"estimate · draft {est['draft']['flow_credits']} credits {est['draft']['video_by_model']} · "
+                   f"final {est['final']['flow_credits']} (split >10s shots: {est['final']['flow_credits_if_split']})")
     for w in plan.warnings:
         click.echo(f"warning: {w}")
 
@@ -378,6 +384,18 @@ def registry_cmd(registry: Path | None) -> None:
     for mid, m in reg.models.items():
         click.echo(f"{mid:<34} {m.get('kind', ''):<6} {m.get('status', ''):<8} {m.get('surface', '')}")
 
+
+from .cli_doctor import doctor as _doctor  # P1
+from .cli_timings import timings as _timings  # P1
+
+main.add_command(_doctor)
+main.add_command(_timings)
+
+main.add_command(cu)
+main.add_command(compose_cmd)
+
+from .cli_sync import register_flow_commands
+register_flow_commands(main)
 
 if __name__ == "__main__":  # pragma: no cover
     main()
