@@ -2,22 +2,15 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
 import json
-import mimetypes
 import os
 import re
 import signal
 import subprocess
 import tempfile
 import time
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, runtime_checkable
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
 
 from PIL import Image
 
@@ -27,7 +20,6 @@ from ..jsonio import sha256_file
 _THREAD_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _PNG_END = b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
 _MODEL = "openai_gpt_image_2_6_sunburst"
-_IMAGES_API = "https://api.openai.com/v1/images"
 _FINAL_SCHEMA = {
     "type": "object",
     "properties": {"status": {"type": "string", "enum": ["ok", "tool_unavailable", "failed"]}},
@@ -62,17 +54,6 @@ class ImageReceipt:
     thread_id: str | None = None
     exit_code: int | None = None
     timed_out: bool = False
-    request_id: str | None = None
-    usage: dict | None = None
-
-
-@runtime_checkable
-class ExternalImageProvider(Protocol):
-    model_id: str
-
-    def generate(
-        self, prompt: CompiledPrompt, out_dir: Path, *, transparent: bool = False, max_usd_micros: int
-    ) -> list[Path]: ...
 
 
 def _references(prompt: CompiledPrompt, limit: int) -> list[Path]:
@@ -290,90 +271,3 @@ class CodexGptImageProvider:
                 recovered=timed_out or exit_code != 0 or status != "ok",
                 thread_id=thread_id, exit_code=exit_code, timed_out=timed_out,
             )
-
-
-def _edit_body(params: dict, refs: list[Path]) -> tuple[bytes, str]:
-    boundary = uuid.uuid4().hex
-    parts = []
-    for key, value in params.items():
-        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode())
-    for n, ref in enumerate(refs, 1):
-        media_type = mimetypes.guess_type(ref.name)[0] or "application/octet-stream"
-        header = (
-            f'--{boundary}\r\nContent-Disposition: form-data; name="image[]"; filename="input-{n}"\r\n'
-            f"Content-Type: {media_type}\r\n\r\n"
-        )
-        parts.extend([header.encode(), ref.read_bytes(), b"\r\n"])
-    parts.append(f"--{boundary}--\r\n".encode())
-    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
-
-
-class OpenAIImagesAPIProvider:
-    """Paid provider. Its estimate gates admission; the API bills actual tokens."""
-
-    name = "openai_images_api"
-    model_id = _MODEL
-
-    def __init__(self, *, api_key: str | None = None, allow_paid: bool = False, timeout_s: float = 180):
-        self.api_key = api_key
-        self.allow_paid = allow_paid
-        self.timeout_s = timeout_s
-
-    def generate(
-        self, prompt: CompiledPrompt, out_dir: Path, *, transparent: bool = False, max_usd_micros: int
-    ) -> list[Path]:
-        receipt = self.generate_with_receipt(
-            prompt, out_dir / "image.png", transparent=transparent, max_usd_micros=max_usd_micros
-        )
-        return [receipt.path]
-
-    def generate_with_receipt(
-        self, prompt: CompiledPrompt, output: Path, *, max_usd_micros: int, transparent: bool = False
-    ) -> ImageReceipt:
-        if self.allow_paid is not True or not self.api_key or not self.api_key.strip():
-            raise ExternalImageError("paid_disabled", "Images API requires allow_paid=True and an explicit API key")
-        refs = _references(prompt, 16)
-        # Admission estimate for one medium-quality 1024-square image plus image inputs.
-        if max_usd_micros < 100_000 + 50_000 * len(refs):
-            raise ExternalImageError("budget_exceeded", "Images API estimate exceeds max_usd_micros")
-        output = _output(output)
-        params = {
-            "model": "gpt-image-2.6-sunburst", "prompt": prompt.text, "n": 1, "size": "1024x1024",
-            "output_format": "png", "quality": "medium", "background": "transparent" if transparent else "opaque",
-        }
-        if refs:
-            body, content_type = _edit_body(params, refs)
-        else:
-            body, content_type = json.dumps(params).encode(), "application/json"
-        endpoint = "edits" if refs else "generations"
-        request = Request(
-            f"{_IMAGES_API}/{endpoint}", data=body,
-            headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": content_type},
-            method="POST",
-        )
-        start = time.monotonic()
-        try:
-            with urlopen(request, timeout=self.timeout_s) as response:
-                data = json.load(response)
-                request_id = response.headers.get("x-request-id")
-        except HTTPError as exc:
-            code = {401: "auth_required", 403: "forbidden", 429: "quota_exhausted"}.get(exc.code, "api_error")
-            retry_at = exc.headers.get("Retry-After") if exc.headers else None
-            raise ExternalImageError(code, f"Images API returned HTTP {exc.code}", retry_at=retry_at) from exc
-        except (URLError, TimeoutError) as exc:
-            raise ExternalImageError("transport_error", "Images API response was interrupted") from exc
-        except (ValueError, UnicodeError) as exc:
-            raise ExternalImageError("bad_response", "Images API returned an invalid JSON response") from exc
-        try:
-            (item,) = data["data"]
-            raw = base64.b64decode(item["b64_json"], validate=True)
-        except (KeyError, ValueError, TypeError, binascii.Error) as exc:
-            raise ExternalImageError("bad_response", "Images API did not return one base64 image") from exc
-        with tempfile.TemporaryDirectory(prefix=".openai-image-", dir=output.parent) as work:
-            stage = Path(work) / "asset.png"
-            stage.write_bytes(raw)
-            size, cutout, sha256 = _publish_png(stage, output, transparent=transparent, expected_size=(1024, 1024))
-        return ImageReceipt(
-            self.name, output, size, cutout, sha256, time.monotonic() - start,
-            request_id=request_id, usage=data.get("usage"),
-        )

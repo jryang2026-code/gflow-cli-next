@@ -67,10 +67,10 @@ async function attachFrames(page, images, swap) {
     await choose(page, "flow-prompt-box button.empty-chip", frameOptions[index], "Open video frame picker");
     await mediaPickerChoose(page, image.name, true, image.thumbnail);
   }
-  await page.waitForFunction(() => {
+  await page.waitForFunction(expected => {
     const chips = [...document.querySelectorAll("flow-prompt-box flow-image-ingredient-chip")];
-    return chips.length === 2 && chips.every(chip => Boolean(chip.querySelector("img[src]")));
-  }, undefined, { timeout: 8000 });
+    return chips.length === expected && chips.every(chip => Boolean(chip.querySelector("img[src]")));
+  }, images.length, { timeout: 8000 });
   if (swap) {
     const before = await frameChips(page);
     await click(page, SWAP, "Swap first and last frames");

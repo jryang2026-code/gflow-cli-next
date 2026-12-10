@@ -1,12 +1,10 @@
-"""Shared base classes, error envelope and version dispatch for v1 contracts."""
+"""Shared base classes and the error envelope of v1 contracts."""
 
 from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-
-SCHEMA_VERSION = 1
 
 Sha256 = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 NonEmpty = Annotated[str, Field(min_length=1)]
@@ -21,19 +19,6 @@ class Contract(BaseModel):
 class Cost(Contract):
     unit: Literal["flow_credits", "usd_micros", "none"] = "flow_credits"
     amount: int = Field(0, ge=0)
-
-
-class ContractError(ValueError):
-    """Raised when a record cannot be parsed into a known contract."""
-
-    def __init__(self, code: str, message: str, details: dict[str, Any] | None = None):
-        super().__init__(f"{code}: {message}")
-        self.code = code
-        self.message = message
-        self.details = details or {}
-
-    def envelope(self) -> ErrorEnvelope:
-        return ErrorEnvelope(code=self.code, message=self.message, details=self.details)
 
 
 class ErrorEnvelope(Contract):

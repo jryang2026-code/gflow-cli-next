@@ -10,6 +10,7 @@ from typing import Any
 
 import click
 
+from ...workspace import find_root
 from .flow import ASPECTS, EDIT_OPERATIONS, THINKING, TOOLS, UUID, EgoFlowProject, MediaInput
 
 FILE = click.Path(dir_okay=False, path_type=Path)
@@ -51,22 +52,21 @@ def _emit(receipt: dict[str, Any]) -> None:
 
 def _run(
     action: Callable[[], dict[str, Any]], *, root: Path, job_id: str, quote_only: bool,
-    writes: bool = False, interval: float = 60,
+    interval: float = 60,
 ) -> None:
     from ...scheduler.lane import LanePaused, acquire_lane, looks_abnormal
 
     lane = acquire_lane(root, interval_s=interval)
     try:
         if quote_only:
-            if writes:
-                with lane.write():
-                    receipt = action()
-            else:
+            with lane.write():
                 receipt = action()
+                if looks_abnormal(receipt):
+                    lane.report(True)
         else:
             with lane.submit(job_id):
                 receipt = action()
-            lane.report(looks_abnormal(receipt))
+                lane.report(looks_abnormal(receipt))
     except (LanePaused, OSError, ValueError, subprocess.SubprocessError) as exc:
         raise click.ClickException(str(exc)) from exc
     _emit(receipt)
@@ -74,7 +74,7 @@ def _run(
 
 def _root_option(command):
     return click.option(
-        "--root", type=click.Path(file_okay=False, path_type=Path), default=".", envvar="GFLOW_NEXT_ROOT",
+        "--root", type=click.Path(file_okay=False, path_type=Path), default=find_root, envvar="GFLOW_NEXT_ROOT",
         show_default=True, help="Working directory of the shared Flow lane.",
     )(command)
 
@@ -128,7 +128,7 @@ def nb3_cmd(
             character_refs=characters, image_refs=refs, transparent=transparent,
         ),
         root=root, job_id=f"ego-nb3:{out.name}", quote_only=quote_only,
-        writes=any(isinstance(ref, Path) for ref in refs), interval=interval,
+        interval=interval,
     )
 
 
@@ -139,7 +139,7 @@ def _video_options(command):
     command = click.option("--aspect", type=click.Choice(["16:9", "9:16"]), default="16:9", show_default=True)(
         command,
     )
-    command = click.option("--duration", type=click.Choice([4, 6, 8]), default=8, show_default=True)(command)
+    command = click.option("--duration", type=click.IntRange(3, 15), default=8, show_default=True)(command)
     return click.option("--resolution", type=click.Choice(["360p", "720p"]), default="720p", show_default=True)(
         command,
     )
@@ -147,7 +147,7 @@ def _video_options(command):
 
 def _video(
     mode: str, project: str, out: Path, prompt_file: Path, root: Path, interval: float, quote_only: bool,
-    *, writes: bool, **params: Any,
+    **params: Any,
 ) -> None:
     if not quote_only and params["model"] != "lp":
         raise click.UsageError("Use --quote-only for Omni or standard Veo Lite.")
@@ -159,22 +159,22 @@ def _video(
         return generate(project, prompt, out, quote_only=quote_only, **params)
 
     _run(action, root=root, job_id=f"ego-video-{mode}:{out.name}", quote_only=quote_only,
-         writes=writes, interval=interval)
+         interval=interval)
 
 
 @ego_features.command("video-frames")
 @_generation_options
 @_video_options
 @click.option("--start", type=MEDIA, required=True)
-@click.option("--end", type=MEDIA, required=True)
+@click.option("--end", type=MEDIA)
 @click.option("--swap", is_flag=True)
 def video_frames_cmd(
     project: str, out: Path, prompt_file: Path, root: Path, interval: float, quote_only: bool,
-    start: MediaInput, end: MediaInput, swap: bool, **params: Any,
+    start: MediaInput, end: MediaInput | None, swap: bool, **params: Any,
 ) -> None:
-    """Generate zero-credit Veo video between two images."""
+    """Generate zero-credit Veo video with one or two frames."""
     _video("frames", project, out, prompt_file, root, interval, quote_only,
-           writes=isinstance(start, Path) or isinstance(end, Path), start=start, end=end, swap=swap, **params)
+           start=start, end=end, swap=swap, **params)
 
 
 @ego_features.command("video-ingredients")
@@ -187,7 +187,6 @@ def video_ingredients_cmd(
 ) -> None:
     """Generate zero-credit Veo video with character and image references."""
     _video("ingredients", project, out, prompt_file, root, interval, quote_only,
-           writes=any(isinstance(ref, Path) for ref in refs),
            character_refs=_characters(character), image_refs=refs, **params)
 
 
@@ -216,7 +215,7 @@ def nb3_edit_cmd(
             quote_only=quote_only, checkpoint=checkpoint, quote_screenshot=quote_screenshot,
         ),
         root=root, job_id=f"ego-nb3-edit:{out.name}", quote_only=quote_only,
-        writes=isinstance(source, Path), interval=interval,
+        interval=interval,
     )
 
 
@@ -229,5 +228,5 @@ def tool_quote_cmd(tool: str, project: str, screenshot: Path | None, root: Path)
     """Inspect a Flow tool template and read any price shown before generation."""
     _run(
         lambda: EgoFlowProject().tool_quote(project, tool, screenshot=screenshot),
-        root=root, job_id=f"ego-tool:{tool}", quote_only=True, writes=True,
+        root=root, job_id=f"ego-tool:{tool}", quote_only=True,
     )

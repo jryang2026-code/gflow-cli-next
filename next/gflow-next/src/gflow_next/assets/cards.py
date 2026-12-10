@@ -1,21 +1,4 @@
-"""Card library: style bible, character / scene (R4 "set") / prop cards and per-episode shots.
-
-On-disk layout (every file is plain JSON, written atomically, safe to hand-edit):
-
-    <library>/
-      style/style_bible.json
-      characters/<id>/card.json   + refs/<file>
-      scenes/<id>/card.json       + refs/<file>      (R4 calls these "sets")
-      props/<id>/card.json        + refs/<file>
-      episodes/<episode_id>/shots.json               (list of ShotSpec)
-
-Reference images are content-addressed: each ref records the sha256 of the file it
-points at; `validate` re-hashes and reports drift. Ref paths are relative to the
-card directory. An in-memory library (built straight from production.json or an
-R4 document) resolves ref paths against `ref_base` instead.
-
-`flow_binding` is reserved for the Flow-side sync (P2); nothing here talks to Flow.
-"""
+"""Series card libraries, legacy layouts and R4 validation."""
 
 from __future__ import annotations
 
@@ -31,12 +14,16 @@ from pydantic import Field
 
 from ..contracts.common import Contract
 from ..contracts.shot import Correction, RefSpec, ShotSpec
+from ..episode import EpisodeSource
 from ..jsonio import atomic_write_json, digest, read_json, sha256_file
+from ..naming import asset_name, kind_of
 from .colors import key_clashes
 
 RefImage = RefSpec
 
-KIND_DIRS = {"character": "characters", "set": "scenes", "prop": "props"}
+KIND_DIRS = {"character": "characters", "set": "scenes", "prop": "props"}  # legacy layout
+NAMING_DIRS = {"character": "chr", "set": "loc", "prop": "prp"}
+STYLE_DIR = "sty"
 KNOWN_TRIGGERS = {
     "always", "video_only", "image_only", "visible", "when_in_frame", "when_paws_visible",
     "shot_size>=medium", "author_note",
@@ -49,9 +36,11 @@ class FlowBinding(Contract):
 
     project_id: str | None = None
     entity_id: str | None = None
-    entity_kind: Literal["character", "scene", "media"] | None = None
+    name: str | None = None
+    entity_kind: Literal["character", "scene", "media", "collection", "style_memory"] | None = None
     media_ids: dict[str, str] = Field(default_factory=dict)  # ref sha256 -> Flow media id
     last_synced_at: str | None = None
+    revision: int | None = None
     state: Literal["unbound", "bound", "stale", "unknown"] = "unbound"
 
 
@@ -63,6 +52,9 @@ class Invariant(Contract):
 
 
 class StyleBible(Contract):
+    series_id: str | None = None
+    flow_binding: FlowBinding | None = None
+    id: str | None = None  # naming layout: sty-<slug>
     medium_descriptor: str
     palette_descriptor: str = ""
     line_descriptor: str | None = None
@@ -120,6 +112,7 @@ class Setup(Contract):
 
 class SceneCard(_Card):
     name: str
+    name_zh: str | None = None
     canonical_descriptor: str
     geometry_paragraph: str
     light: str | None = None
@@ -187,8 +180,19 @@ class CardLibrary:
     sets: dict[str, SceneCard] = field(default_factory=dict)
     props: dict[str, PropCard] = field(default_factory=dict)
     shots: dict[str, list[ShotSpec]] = field(default_factory=dict)
+    layout: Literal["naming", "legacy"] = "legacy"
+    shot_files: dict[str, Path] = field(default_factory=dict)  # episode id -> shots.json (naming layout)
 
-    # ------------------------------------------------------------------ access
+    @property
+    def series(self) -> str | None:
+        """Series code of a naming-layout library (its directory name: library/<series>)."""
+        if self.layout != "naming" or self.root is None:
+            return None
+        return (self.style.series_id if self.style else None) or self.root.name
+
+    def episode_shots(self, episode_id: str) -> dict[str, ShotSpec]:
+        return {shot.id: shot for shot in self.shots.get(episode_id, [])}
+
     def table(self, kind: str) -> dict[str, Any]:
         return {"character": self.characters, "set": self.sets, "prop": self.props}[kind]
 
@@ -201,6 +205,8 @@ class CardLibrary:
             if card is None:
                 raise KeyError(f"no {kind} card {m.group(2)!r}")
             return kind, card
+        if (kind := kind_of(key)) in ("character", "set", "prop") and key in self.table(kind):
+            return kind, self.table(kind)[key]
         hits = [(k, t[key]) for k in ("character", "set", "prop") if key in (t := self.table(k))]
         if not hits:
             raise KeyError(f"no card {key!r}")
@@ -208,11 +214,9 @@ class CardLibrary:
             raise KeyError(f"{key!r} is ambiguous: {[h[0] for h in hits]}; use kind:id")
         return hits[0]
 
-    def episode_shots(self, episode_id: str) -> dict[str, ShotSpec]:
-        return {s.id: s for s in self.shots.get(episode_id, [])}
-
     def card_dir(self, kind: str, card_id: str) -> Path | None:
-        return self.root / KIND_DIRS[kind] / card_id if self.root else None
+        dirs = NAMING_DIRS if self.layout == "naming" else KIND_DIRS
+        return self.root / dirs[kind] / card_id if self.root else None
 
     def resolve_ref(self, kind: str, card_id: str, ref: RefImage) -> Path | None:
         if not ref.path:
@@ -228,17 +232,29 @@ class CardLibrary:
         return digest(card.model_dump(mode="json", exclude={"flow_binding"}))
 
     def style_digest(self) -> str:
-        return digest(self.style.model_dump(mode="json") if self.style else None)
+        return digest(self.style.model_dump(mode="json", exclude={"id", "flow_binding", "series_id"}) if self.style else None)
 
-    # --------------------------------------------------------------- persistence
-    @classmethod
-    def load(cls, root: Path) -> CardLibrary:
+    @staticmethod
+    def detect_layout(root: Path) -> Literal["naming", "legacy"]:
         root = Path(root)
-        lib = cls(root=root)
-        style_path = root / "style" / "style_bible.json"
-        if style_path.exists():
-            lib.style = StyleBible.model_validate(read_json(style_path))
-        for kind, dirname in KIND_DIRS.items():
+        if any((root / d).is_dir() for d in (STYLE_DIR, *NAMING_DIRS.values())):
+            return "naming"
+        if any((root / d).is_dir() for d in ("style", *KIND_DIRS.values())):
+            return "legacy"
+        return "naming" if (root.parent.name == "library") else "legacy"
+
+    @classmethod
+    def load(cls, root: Path, *, layout: Literal["naming", "legacy"] | None = None) -> CardLibrary:
+        root = Path(root)
+        lib = cls(root=root, layout=layout or cls.detect_layout(root))
+        naming = lib.layout == "naming"
+        style_files = sorted((root / STYLE_DIR).glob("*/card.json")) if naming else \
+            [p for p in [root / "style" / "style_bible.json"] if p.exists()]
+        if style_files:
+            lib.style = StyleBible.model_validate(read_json(style_files[0]))
+            if naming and lib.style.id != style_files[0].parent.name:
+                raise ValueError(f"{style_files[0]}: id {lib.style.id!r} does not match its directory")
+        for kind, dirname in (NAMING_DIRS if naming else KIND_DIRS).items():
             for card_file in sorted((root / dirname).glob("*/card.json")):
                 card = CARD_MODELS[kind].model_validate(read_json(card_file))
                 if card.id != card_file.parent.name:
@@ -248,37 +264,55 @@ class CardLibrary:
             lib.shots[shots_file.parent.name] = [ShotSpec.model_validate(s) for s in read_json(shots_file)]
         return lib
 
+    def load_shots(self, episode_id: str, path: Path) -> list[ShotSpec]:
+        """Read an episode's shots.json kept beside its production.json (naming layout)."""
+        self.shot_files[episode_id] = Path(path)
+        if Path(path).exists():
+            self.shots[episode_id] = [ShotSpec.model_validate(s) for s in read_json(path)]
+        return self.shots.get(episode_id, [])
+
     def save(self, root: Path | None = None) -> Path:
         root = Path(root or self.root or ".")
         if self.root is None and self.ref_base is not None:
             self._adopt_refs(root)
         self.root = root
+        naming = self.layout == "naming"
+        if self.style and naming and not self.style.id:
+            self.style.id = f"sty-{root.name}"
         if self.style:
-            atomic_write_json(root / "style" / "style_bible.json", self.style.model_dump(mode="json", exclude_none=True))
-        for kind, dirname in KIND_DIRS.items():
+            path = (root / STYLE_DIR / (self.style.id or f"sty-{root.name}") / "card.json") if naming else \
+                root / "style" / "style_bible.json"
+            atomic_write_json(path, self.style.model_dump(mode="json", exclude_none=True))
+        for kind in KIND_DIRS:
             for card_id, card in self.table(kind).items():
-                atomic_write_json(root / dirname / card_id / "card.json", card.model_dump(mode="json", exclude_none=True))
+                atomic_write_json(self.card_dir(kind, card_id) / "card.json",
+                                  card.model_dump(mode="json", exclude_none=True))
         for episode_id, shots in self.shots.items():
-            atomic_write_json(
-                root / "episodes" / episode_id / "shots.json",
-                [s.model_dump(mode="json", by_alias=True, exclude_none=True) for s in shots],
-            )
+            path = self.shot_files.get(episode_id) or root / "episodes" / episode_id / "shots.json"
+            atomic_write_json(path, [s.model_dump(mode="json", by_alias=True, exclude_none=True) for s in shots])
         return root
 
     def _adopt_refs(self, new_root: Path) -> None:
         """Copy refs of an in-memory library into <new_root>/<kind>/<id>/refs/ (content-addressed)."""
-        for kind, dirname in KIND_DIRS.items():
+        base, self.root = self.root, new_root
+        for kind in KIND_DIRS:
             for card_id, card in self.table(kind).items():
-                for ref in _card_refs(kind, card):
-                    src = self.resolve_ref(kind, card_id, ref)
-                    dest_dir = new_root / dirname / card_id
+                for ref, view in _card_refs_named(kind, card):
+                    src = Path(ref.path) if ref.path and Path(ref.path).is_absolute() else \
+                        (self.ref_base / ref.path if self.ref_base and ref.path else None)
                     if src is None or not src.exists():
                         continue
-                    ref.path = copy_ref(src, dest_dir)
+                    ref.path = copy_ref(src, self.card_dir(kind, card_id), self._ref_name(card, view, src))
                     ref.sha256 = sha256_file(src)
+        self.root = base
         self.ref_base = None
 
-    # --------------------------------------------------------------- R4 bridge
+    def _ref_name(self, card: Any, view: str, src: Path) -> str | None:
+        """Naming layout: `chr-ben_34_v01.png`; legacy keeps the source file name."""
+        if self.layout != "naming" or not kind_of(card.id):
+            return None
+        return asset_name(card.id, view, card.revision, src.suffix)
+
     @classmethod
     def from_r4(cls, doc: dict[str, Any], *, base_dir: Path | None = None, episode_id: str = "episode") -> CardLibrary:
         lib = cls(ref_base=base_dir)
@@ -298,7 +332,7 @@ class CardLibrary:
         shots = self.shots.get(episode_id, []) if episode_id else [s for v in self.shots.values() for s in v]
         return {
             "schema_version": "r4-0.1",
-            "style_bible": self.style.model_dump(mode="json", exclude_none=True) if self.style else {},
+            "style_bible": self.style.model_dump(mode="json", exclude_none=True, exclude={"flow_binding", "series_id", "id"}) if self.style else {},
             "characters": {k: dump(v) for k, v in self.characters.items()},
             "sets": {k: dump(v) for k, v in self.sets.items()},
             "props": {k: dump(v) for k, v in self.props.items()},
@@ -320,11 +354,11 @@ class CardLibrary:
                 if card_id in self.table(kind) and not overwrite:
                     continue
                 if self.root:
-                    for ref in _card_refs(kind, card):
+                    for ref, view in _card_refs_named(kind, card):
                         src = other.resolve_ref(kind, card_id, ref)
                         if src and src.exists():
                             ref.sha256 = sha256_file(src)
-                            ref.path = copy_ref(src, self.card_dir(kind, card_id))
+                            ref.path = copy_ref(src, self.card_dir(kind, card_id), self._ref_name(card, view, src))
                 self.table(kind)[card_id] = card
                 changed.append(f"{kind}:{card_id}")
         for episode_id, shots in other.shots.items():
@@ -340,12 +374,54 @@ class CardLibrary:
             self.shots[episode_id] = [current[i] for i in order]
         return changed
 
-    # ---------------------------------------------------------------- validation
+    def adopt_naming(self, series: str) -> dict[str, str]:
+        """Switch to the naming layout: legacy ids become `chr-` / `loc-` / `prp-` ids everywhere they are
+        referenced (shots, fixed props, setups, ref sources). Returns old -> new for the cards that changed."""
+        from ..naming import entity_id
+
+        self.layout = "naming"
+        renames = {kind: {cid: entity_id(kind, cid) for cid in self.table(kind)} for kind in KIND_DIRS}
+        for kind, table in renames.items():
+            cards = self.table(kind)
+            for old, new in table.items():
+                cards[new] = cards.pop(old).model_copy(update={"id": new})
+        chars, sets, props = renames["character"], renames["set"], renames["prop"]
+
+        def source(value: str | None) -> str | None:
+            kind, sep, rest = (value or "").partition(":")
+            if not sep or kind not in renames:
+                return value
+            cid, slash, tail = rest.partition("/")
+            return f"{kind}:{renames[kind].get(cid, cid)}{slash}{tail}"
+
+        for scene in self.sets.values():
+            for fp in scene.fixed_props:
+                fp.prop = props.get(fp.prop, fp.prop)
+            for setup in scene.setups.values():
+                setup.visible_fixed_props = [props.get(p, p) for p in setup.visible_fixed_props]
+                setup.offscreen_fixed_props = [props.get(p, p) for p in setup.offscreen_fixed_props]
+        for shots in self.shots.values():
+            for shot in shots:
+                shot.set_id = sets.get(shot.set_id, shot.set_id)
+                shot.focus = chars.get(shot.focus or "", shot.focus)
+                for c in shot.cast:
+                    c.id = chars.get(c.id, c.id)
+                for p in shot.props_in_frame:
+                    p.id = props.get(p.id, p.id)
+                shot.props_offscreen = [props.get(p, p) for p in shot.props_offscreen]
+                for line in shot.lines:
+                    line.speaker = chars.get(line.speaker, line.speaker)
+                for ref in [*(shot.keyframe.refs or []), *shot.keyframe.extra_refs]:
+                    ref.source = source(ref.source)
+        if self.style and not self.style.id:
+            self.style.id = f"sty-{series}"
+        return {old: new for table in renames.values() for old, new in table.items() if old != new}
+
     def validate(self, *, check_files: bool = True) -> list[Issue]:
         issues: list[Issue] = []
         issues += _schema_issues(self.to_r4())
         if self.style is None:
-            issues.append(Issue("error", "style", "missing style/style_bible.json"))
+            issues.append(Issue("error", "style", "missing style bible (sty/<id>/card.json or style/style_bible.json)"))
         for kind in KIND_DIRS:
             for card_id, card in self.table(kind).items():
                 where = f"{kind}:{card_id}"
@@ -438,14 +514,26 @@ def _card_refs(kind: str, card: Any) -> list[RefImage]:
     return refs
 
 
-def copy_ref(src: Path, card_dir: Path) -> str:
-    """Copy `src` into <card_dir>/refs/, keeping its name unless a different file already owns it."""
+def _card_refs_named(kind: str, card: Any) -> list[tuple[RefImage, str]]:
+    """(ref, view) pairs; the view names the file in the naming layout (`34`, `sheet`, `plate-a-wide`)."""
+    out = []
+    for ref in getattr(card, "refs", []) or []:
+        view = {"three_quarter": "34"}.get(ref.view or "", ref.view or "") or \
+            ("sheet" if ref.role == "turnaround" else "34" if ref.role == "identity" else ref.role)
+        out.append((ref, view))
+    if kind == "set":
+        out += [(setup.plate, f"plate-{name}") for name, setup in card.setups.items()]
+    return out
+
+
+def copy_ref(src: Path, card_dir: Path, name: str | None = None) -> str:
+    """Copy `src` into <card_dir>/refs/ as `name` (default: its own name) unless a different file owns it."""
     refs_dir = card_dir / "refs"
     refs_dir.mkdir(parents=True, exist_ok=True)
     sha = sha256_file(src)
-    dest = refs_dir / src.name
+    dest = refs_dir / (name or src.name)
     if dest.exists() and sha256_file(dest) != sha:
-        dest = refs_dir / f"{src.stem}.{sha[:12]}{src.suffix}"
+        dest = refs_dir / f"{dest.stem}.{sha[:12]}{dest.suffix}"
     if not dest.exists():
         shutil.copy2(src, dest)
     return f"refs/{dest.name}"
@@ -471,3 +559,15 @@ def _schema_issues(doc: dict[str, Any]) -> list[Issue]:
         path = "/".join(str(p) for p in err.absolute_path) or "<root>"
         issues.append(Issue("error", f"r4-schema {path}", err.message[:200]))
     return issues
+
+
+def load_library(root: Path, episode: EpisodeSource) -> CardLibrary:
+    """Read series cards and authoritative shots without changing either source."""
+    lib = CardLibrary.load(root)
+    shots = lib.load_shots(episode.episode_id, episode.dir / "shots.json")
+    if not shots and all("set" in row for row in episode.shots):
+        lib.shots[episode.episode_id] = [
+            ShotSpec.model_validate({key: row[key] for key in ShotSpec.model_fields.keys() | {"set"} if key in row})
+            for row in episode.shots
+        ]
+    return lib

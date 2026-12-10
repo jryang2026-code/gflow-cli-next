@@ -15,7 +15,7 @@ from gflow_next.contracts.lifecycle import SubmitPhase
 from gflow_next.contracts.ui import UiArtifact, UiEffect, UiResult
 from gflow_next.jsonio import atomic_write_json, read_json, sha256_file
 from gflow_next.scheduler import BudgetExceeded, CreditLedger, RunStore, dry_run, parse_shots, preview_shot
-from gflow_next.scheduler.review import approve
+from gflow_next.scheduler.takes import approve as select_take
 
 from .conftest import FIRST_FIVE, Harness, build_library
 from .fakes import png
@@ -28,7 +28,8 @@ def approve_all(h: Harness, run_id: str) -> None:
     state = store.load()
     shas = {sid: sh.step("keyframe").sha256 for sid, sh in state.shots.items()
             if sh.step("qa").status == "waiting_review"}
-    approve(store.review_dir, list(shas), shas)
+    for sid in shas:
+        select_take(h.episode.dir, sid, Path(store.step(sid, "keyframe").outputs[0]))
 
 
 def steps(h: Harness, run_id: str, sid: str) -> dict[str, str]:
@@ -51,8 +52,8 @@ def test_draft_review_then_final_full_dag(harness: Harness):
     assert steps(h, "draft1", "s01")["qa"] == "skipped" and steps(h, "draft1", "s01")["register"] == "done"
     assert r.contact_sheet and Path(r.contact_sheet).is_file()
     pending = read_json(RunStore(h.root, "draft1").review_dir / "pending.json")["shots"]
-    assert sorted(pending) == GENERATED
-    assert {u[0] for u in h.flow.uploads} == {"0b9c3f5e-1d2a-4c6b-9e8f-7a6b5c4d3e2f"}  # bind uploaded refs
+    assert sorted(key.split("/")[0] for key in pending) == GENERATED
+    assert all(call["refs"] for call in h.nb3.calls)
 
     # 2) approve, resume: draft videos on Veo 3.1 Lite LP (0 credits), no upscale
     approve_all(h, "draft1")
@@ -65,12 +66,13 @@ def test_draft_review_then_final_full_dag(harness: Harness):
     assert all(v["max_credits"] == 0 for v in videos)
     assert not [s for s in h.generation.submits if s["job_id"].endswith("-upscale")]
     assert len(h.nb3.calls) == 4  # keyframes were not regenerated
-    arts = read_json(RunStore(h.root, "draft1").dir / "artifacts.json")["shots"]
-    assert sorted(arts) == FIRST_FIVE and all(Path(a["final"]).is_file() for a in arts.values())
+    for sid in FIRST_FIVE:
+        out = Path(RunStore(h.root, "draft1").step(sid, "video").outputs[0])
+        assert out.is_file() and out.with_name(out.name + ".meta.json").is_file()
     assert r.ledger["committed"] == 0
 
     # 3) final: approved keyframes are reused, Omni 720p with --max-credits = quote, 1080p upscale
-    r = h.run(h.config("final1", "final", max_credits=200, reuse_from="draft1"))
+    r = h.run(h.config("final1", "final", max_credits=200))
     assert r.status == "done", r.as_dict()
     assert len(h.nb3.calls) == 4  # still no new keyframe
     finals = [v for v in h.generation.video_submits() if v["prepared"]["model_id"] == "flow_omni_1_2_flash"]
@@ -111,15 +113,15 @@ def test_budget_competition_never_exceeds_cap(harness: Harness):
     h = harness
     h.run(h.config("d"))
     approve_all(h, "d")
-    # 5 Omni shots want 138 credits; the cap admits two (30 + 27), four workers race for it
-    r = h.run(h.config("f", "final", max_credits=60, reuse_from="d", workers=5))
+    # 5 Omni shots want 138 credits; the cap admits two (30 + 27)
+    r = h.run(h.config("f", "final", max_credits=60))
     assert r.ledger["committed"] <= 60
     omni = [v for v in h.generation.video_submits() if v["prepared"]["model_id"] == "flow_omni_1_2_flash"]
     assert len(omni) == 2
     over = [k for k, v in r.blocked.items() if "budget" in v]
     assert len(over) == 3 and all(k.endswith(":video") for k in over)
     # raising the cap on resume lets the rest through; still never above it
-    r = h.run(h.config("f", "final", max_credits=200, reuse_from="d"))
+    r = h.run(h.config("f", "final", max_credits=200))
     assert r.status == "done" and r.ledger["committed"] == 138
 
 
@@ -158,7 +160,7 @@ def test_timeout_goes_unknown_and_is_never_resubmitted(harness: Harness):
     h.run(h.config("d"))
     approve_all(h, "d")
     h.generation.behaviors["s03-video"] = ["unknown"]
-    r = h.run(h.config("f", "final", max_credits=200, reuse_from="d"))
+    r = h.run(h.config("f", "final", max_credits=200))
     assert r.unknown == ["s03:video"]
     st = RunStore(h.root, "f").step("s03", "video")
     assert st.status == "unknown" and Path(st.reconcile_task).is_file()
@@ -168,12 +170,12 @@ def test_timeout_goes_unknown_and_is_never_resubmitted(harness: Harness):
     n = len(h.generation.video_submits())
 
     for _ in range(2):  # resume twice: reconcile still says unknown -> no new submit
-        r = h.run(h.config("f", "final", max_credits=200, reuse_from="d"))
+        r = h.run(h.config("f", "final", max_credits=200))
         assert len(h.generation.video_submits()) == n and r.unknown == ["s03:video"]
 
     # evidence arrives: the attempt never reached Flow -> released and submitted exactly once more
     h.generation.reconcile_phase["s03-video"] = SubmitPhase.NOT_SENT
-    r = h.run(h.config("f", "final", max_credits=200, reuse_from="d"))
+    r = h.run(h.config("f", "final", max_credits=200))
     assert r.status == "done", r.as_dict()
     assert len([v for v in h.generation.video_submits() if v["job_id"] == "s03-video"]) == 2
     assert r.ledger["unknown"] == 0 and r.ledger["confirmed"] == 138
@@ -233,7 +235,7 @@ def test_unapproved_keyframes_never_reach_video_and_reject_regenerates(harness: 
     assert not [s for s in h.generation.video_submits() if s["job_id"] != "s01-video"]
     store = RunStore(h.root, "d")
     # approve s02 only, reject s03
-    approve(store.review_dir, ["s02"], {"s02": store.step("s02", "keyframe").sha256})
+    atomic_write_json(store.review_dir / "approve.json", {"approved": {"s02": store.step("s02", "keyframe").sha256}})
     with store.edit() as state:
         state.shots["s03"].step("keyframe").reset("rejected")
         state.shots["s03"].step("keyframe").digest = None
@@ -242,7 +244,7 @@ def test_unapproved_keyframes_never_reach_video_and_reject_regenerates(harness: 
     assert [c["key"] for c in h.nb3.calls].count("s03-keyframe") == 2
     assert sorted(r.waiting_review) == ["s03", "s04", "s05"]
     # a stale approval (other sha) does not open the gate
-    approve(store.review_dir, ["s04"], {"s04": "0" * 64})
+    atomic_write_json(store.review_dir / "approve.json", {"approved": {"s04": "0" * 64}})
     r = h.run(h.config("d"))
     assert "s04" in r.waiting_review
 
@@ -272,7 +274,7 @@ def test_needs_ui_action_goes_to_the_cu_queue(harness: Harness):
     approve_all(h, "d")
     h.generation.prepare_ui.add("s04-video")  # route/adapter: this shape needs the Flow UI
     h.generation.behaviors["s05-video"] = ["needs_ui"]  # adapter answers needs_ui_action at submit
-    r = h.run(h.config("f", "final", max_credits=200, reuse_from="d"))
+    r = h.run(h.config("f", "final", max_credits=200))
     assert sorted(r.waiting_ui) == ["s04:video", "s05:video"]
     q = UiQueue(h.root, "f", asset_root=h.root)
     st = RunStore(h.root, "f").step("s04", "video")
@@ -295,7 +297,7 @@ def test_needs_ui_action_goes_to_the_cu_queue(harness: Harness):
                                             media_type="video/mp4")])
     atomic_write_json(q.result_path(task.task_id), result.model_dump(mode="json"))
     q.import_result(task.task_id)
-    r = h.run(h.config("f", "final", max_credits=200, reuse_from="d"))
+    r = h.run(h.config("f", "final", max_credits=200))
     assert steps(h, "f", "s04")["video"] == "done"
     assert steps(h, "f", "s04")["upscale"] == "done"  # the CU take's media id feeds the upscale
     assert r.waiting_ui == ["s05:video"]

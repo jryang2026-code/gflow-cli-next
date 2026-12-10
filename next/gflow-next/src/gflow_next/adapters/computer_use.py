@@ -18,11 +18,10 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from ..contracts.lifecycle import SubmitPhase, check_transition
-from ..contracts.ports import UiQueuePort
 from ..contracts.ui import UiAuthorization, UiResult, UiTask
 from ..jsonio import atomic_write_json, read_json, sha256_file
 
-__all__ = ["RUNS_DIR", "UiQueue", "UiQueuePort", "import_ui_result", "launch_ui_task", "publish_ui_task", "task_dir"]
+__all__ = ["RUNS_DIR", "UiQueue", "launch_ui_task", "task_dir"]
 
 RUNS_DIR = Path(".gflow-next") / "runs"
 STATE_DIR = Path(".gflow-next")
@@ -42,7 +41,7 @@ permission; crop to the project and remove sensitive data.
 
 Before submitting, verify the settings, inputs, and the live credit quote. Submit at most once,
 only if the quote is known and within task.authorization.max_credits. Immediately before the
-click, run: gflow-next cu sending --quote-credits <observed integer> -- "$GFLOW_NEXT_CU_TASK_ID"
+click, run: gflow-next x cu sending --quote-credits <observed integer> -- "$GFLOW_NEXT_CU_TASK_ID"
 Wait for this command to succeed. If submission might have occurred and acceptance cannot be
 verified, report phase=unknown and status=reconcile, and stop. Reconcile is read-only. Never
 repeat a submission. Before upload or save, verify whether the requested object already exists.
@@ -359,19 +358,6 @@ class UiQueue:
                     "has_result": self.result_path(task.task_id).is_file(),
                 })
         return rows
-
-
-def publish_ui_task(task: UiTask | Mapping, *, root: Path, asset_root: Path | None = None) -> Path:
-    run_id = task.run_id if isinstance(task, UiTask) else task.get("run_id")
-    if not isinstance(run_id, str):
-        raise TypeError("publishing requires a string run_id")
-    return UiQueue(root, run_id, asset_root=asset_root).publish(task)
-
-
-def import_ui_result(
-    task_id: str, *, root: Path, run_id: str, path: Path | None = None, asset_root: Path | None = None
-) -> UiResult:
-    return UiQueue(root, run_id, asset_root=asset_root).import_result(task_id, path)
 
 
 def _has_ui_tools(codex: str, cwd: Path) -> bool:

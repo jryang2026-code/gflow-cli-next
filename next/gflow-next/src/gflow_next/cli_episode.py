@@ -1,0 +1,323 @@
+"""Episode commands and review selection."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import click
+
+from . import cli_run
+from .assets.cards import load_library
+from .cli_sync import _run as sync_cards
+from .episode import EpisodeSource
+from .jsonio import atomic_copy_file, atomic_write_json, read_json, sha256_file
+from .naming import series_of
+from .scheduler import EpisodeRunner, RunConfig, RunStore, parse_shots
+from .scheduler.locks import LockBusy, exclusive_or_fail, file_lock
+from .scheduler.review import contact_sheet
+from .scheduler.runner import StepStop, dry_run
+from .scheduler.takes import approve, approved_take, candidates, is_rejected, read_meta, reject
+from .workspace import Workspace
+
+EPISODE = click.option("--episode", help="Episode id, directory or production.json.")
+JSON = click.option("--json", "as_json", is_flag=True)
+SHOT_SELECTION = click.option("--shots", help="Comma-separated shot ids or ranges such as sh010-sh030.")
+STAGE = click.option("--stage", type=click.Choice(["kf", "vd", "vf"]), default="kf", show_default=True)
+
+
+def _episode(value: str | Path | None) -> tuple[Workspace, EpisodeSource, Path, dict[str, Any]]:
+    try:
+        path = Path(value).expanduser() if value else None
+        workspace = Workspace.find(path if path and path.exists() else None)
+        ep = EpisodeSource.load(workspace.production(value))
+        series = ep.data.get("series_id") or series_of(ep.episode_id)
+        hint = ep.data.get("library_dir")
+        library, settings = workspace.series_library(series, ep.dir / hint if hint else None)
+        if not library.is_dir():
+            raise ValueError(f"library directory missing: {library}")
+        return workspace, ep, library, settings
+    except (KeyError, OSError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+def _config(ep: EpisodeSource, library: Path, settings: dict[str, Any], tier: str, shot_spec: str | None,
+            cap: int, count: int = 2) -> RunConfig:
+    lib = load_library(library, ep)
+    shots = [shot.id for shot in lib.shots.get(ep.episode_id, [])]
+    if not shots:
+        raise ValueError(f"no shots for {ep.episode_id}; add structured shots or use x cards import-episode")
+    project = settings.get("project") or os.environ.get("GFLOW_NEXT_PROJECT")
+    return RunConfig(
+        run_id=f"{ep.episode_id}-{tier}", episode=str(ep.path), library=str(library), tier=tier,
+        shots=parse_shots(shot_spec, shots), max_credits=cap, episode_workflow=True, draft_count=count,
+        project_id=str(UUID(project)) if project else None,
+        submit_interval_s=settings.get("interval", 45),
+    )
+
+
+@click.command("init")
+@click.argument("episode_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+def init(episode_dir: Path) -> None:
+    """Select an episode and locate its series library."""
+    workspace, ep, library, settings = _episode(episode_dir)
+    try:
+        config = _config(ep, library, settings, "draft", None, 0)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    workspace.select(ep.dir)
+    click.echo(f"{ep.episode_id}: {len(config.shots)} shots · {library}")
+    click.echo(f"Flow project: {config.project_id or 'set project in gflow-next.toml'}")
+
+
+@click.command("lint")
+@EPISODE
+@SHOT_SELECTION
+@JSON
+def lint(episode: str | None, shots: str | None, as_json: bool) -> None:
+    """Validate cards and compile draft and final prompts offline."""
+    workspace, ep, library, settings = _episode(episode)
+    try:
+        lib = load_library(library, ep)
+        issues = [str(issue) for issue in lib.validate()]
+        findings = list(dict.fromkeys(
+            f"{row['shot']} {problem}"
+            for tier in ("draft", "final")
+            for row in dry_run(workspace.root, _config(ep, library, settings, tier, shots, 0))["shots"]
+            for problem in row["blocked"] if problem not in issues
+        ))
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    errors = sum(issue.startswith("[error]") for issue in issues) + len(findings)
+    if as_json:
+        cli_run._emit({"episode": ep.episode_id, "errors": errors, "issues": [*issues, *findings]})
+    else:
+        for issue in [*issues, *findings]:
+            click.echo(issue)
+        click.echo(f"{ep.episode_id}: {errors} errors")
+    if errors:
+        raise click.exceptions.Exit(2)
+
+
+@click.command("sync")
+@EPISODE
+def sync(episode: str | None) -> None:
+    """Push the episode's series cards to its Flow project."""
+    workspace, _ep, library, settings = _episode(episode)
+    project = settings.get("project") or os.environ.get("GFLOW_NEXT_PROJECT")
+    if not project:
+        raise click.ClickException("set project in gflow-next.toml")
+    sync_cards("push", library, project, settings.get("enable_style"), workspace.root)
+
+
+def _run(tier: str, episode: str | None, shots: str | None, cap: int | None, count: int,
+         offline: bool, as_json: bool) -> None:
+    workspace, ep, library, settings = _episode(episode)
+    try:
+        config = _config(ep, library, settings, tier, shots, cap if cap is not None else 1_000_000, count)
+        if offline:
+            plan = dry_run(workspace.root, config)
+            if cap is None:
+                plan["max_credits"] = None
+            cli_run.show_plan(plan, as_json)
+        else:
+            if not config.project_id:
+                raise ValueError("set project in gflow-next.toml")
+            cli_run._execute(config, workspace.root, as_json)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@click.command()
+@EPISODE
+@SHOT_SELECTION
+@click.option("--count", type=click.IntRange(2, 4), default=2, show_default=True, help="Video takes per shot.")
+@click.option("--dry-run", "offline", is_flag=True, help="Compile and estimate offline.")
+@JSON
+def draft(episode: str | None, shots: str | None, count: int, offline: bool, as_json: bool) -> None:
+    """Prepare NB3 keyframes and generate zero-credit Veo previews after review."""
+    _run("draft", episode, shots, 0, count, offline, as_json)
+
+
+@click.command()
+@EPISODE
+@SHOT_SELECTION
+@click.option("--max-credits", type=click.IntRange(min=0), help="Total run credit cap (required to submit).")
+@click.option("--dry-run", "offline", is_flag=True, help="Compile and estimate offline.")
+@JSON
+def final(episode: str | None, shots: str | None, max_credits: int | None, offline: bool, as_json: bool) -> None:
+    """Quote and generate Omni 1.2 Flash 720p from approved keyframes."""
+    if not offline and max_credits is None:
+        raise click.UsageError("--max-credits is required for final submissions")
+    _run("final", episode, shots, max_credits, 2, offline, as_json)
+
+
+@click.command("status")
+@click.argument("run_id", required=False)
+@EPISODE
+@click.option("--root", type=click.Path(file_okay=False, path_type=Path))
+@JSON
+def status(run_id: str | None, episode: str | None, root: Path | None, as_json: bool) -> None:
+    """Show episode run status and committed credits."""
+    if run_id:
+        root = root or Workspace.find().root
+        stores = [RunStore(root, cli_run._resolve(root, run_id))]
+    else:
+        workspace, ep, _, _ = _episode(episode)
+        stores = [RunStore(workspace.root, f"{ep.episode_id}-{tier}") for tier in ("draft", "final")]
+    reports = [cli_run.run_status(store) for store in stores if store.exists()]
+    if as_json:
+        cli_run._emit(reports[0] if run_id else reports)
+    elif reports:
+        for report in reports:
+            cli_run._report(report, False)
+    else:
+        click.echo("No runs yet")
+
+
+@click.group(invoke_without_command=True)
+@EPISODE
+@click.option("--run", "run_id", help="Review a run created with x run.")
+@cli_run._root_option
+@click.pass_context
+def review(ctx: click.Context, episode: str | None, run_id: str | None, root: Path) -> None:
+    """Open a contact sheet, select takes or request an object fix."""
+    opts = ctx.ensure_object(dict)
+    opts["review_store"] = RunStore(root, cli_run._resolve(root, run_id)) if run_id else None
+    opts["review_episode"] = episode
+    if ctx.invoked_subcommand is None:
+        ctx.invoke(review_sheet, stage="kf")
+
+
+def _review_episode() -> tuple[Workspace, EpisodeSource, Path, dict[str, Any]]:
+    opts = click.get_current_context().obj
+    if store := opts["review_store"]:
+        config = store.config()
+        return Workspace.find(store.root), EpisodeSource.load(config.episode), Path(config.library), {}
+    return _episode(opts["review_episode"])
+
+
+def _choices(ep: EpisodeSource, sid: str, stage: str) -> list[Path]:
+    if sid not in {shot["id"] for shot in ep.shots}:
+        raise click.ClickException(f"unknown shot {sid}")
+    return [path for path in candidates(ep.dir, sid, stage) if not is_rejected(ep.dir, sid, sha256_file(path))]
+
+
+def _choose(ep: EpisodeSource, sid: str, stage: str, take: str | None) -> Path:
+    choices = _choices(ep, sid, stage)
+    if take:
+        choices = [path for path in choices if path.name == take or path.stem.endswith(f"_{take}")]
+    if not choices:
+        raise click.ClickException(f"{sid}: no eligible {stage} take{f' matching {take}' if take else ''}")
+    if take and len(choices) != 1:
+        raise click.ClickException("specify the full take filename")
+    return choices[-1]
+
+
+@review.command("contact-sheet")
+@STAGE
+def review_sheet(stage: str) -> None:
+    workspace, ep, _, _ = _review_episode()
+    items = {
+        f"{shot['id']}/{take.name}": {"path": str(take), "sha256": sha256_file(take)}
+        for shot in ep.shots for take in _choices(ep, shot["id"], stage)
+    }
+    click.echo(contact_sheet(workspace.root / ".gflow-next" / "review" / ep.episode_id / stage, items)
+               or "No eligible takes")
+
+
+@review.command("approve")
+@click.argument("shots", nargs=-1, required=True)
+@click.option("--take", help="Filename or take number such as t02. Omit to select the latest take.")
+@STAGE
+def review_approve(shots: tuple[str, ...], take: str | None, stage: str) -> None:
+    _review_mark(shots, take, stage, approve_selected=True)
+
+
+@review.command("reject")
+@click.argument("shots", nargs=-1, required=True)
+@click.option("--take", help="Filename or take number such as t02. Omit to select the latest take.")
+@click.option("--note", help="Reason for rejection.")
+@STAGE
+def review_reject(shots: tuple[str, ...], take: str | None, note: str | None, stage: str) -> None:
+    _review_mark(shots, take, stage, approve_selected=False, note=note)
+
+
+def _review_mark(shots: tuple[str, ...], take: str | None, stage: str, *, approve_selected: bool,
+                 note: str | None = None) -> None:
+    workspace, ep, _, _ = _review_episode()
+    store = click.get_current_context().obj["review_store"] or RunStore(workspace.root, f"{ep.episode_id}-{'final' if stage == 'vf' else 'draft'}")
+    try:
+        with exclusive_or_fail(store.dir / ".run.lock", f"run {store.run_id}"):
+            for sid in shots:
+                selected = approved_take(ep.dir, sid, stage)
+                path = selected[0] if not approve_selected and not take and selected else _choose(ep, sid, stage, take)
+                if approve_selected:
+                    approve(ep.dir, sid, path, stage)
+                else:
+                    reject(ep.dir, sid, path, note, stage)
+                click.echo(f"{'approved' if approve_selected else 'rejected'} {path.name}")
+    except (LockBusy, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@review.command("fix")
+@click.argument("shot")
+@click.option("--take", help="Source keyframe filename or take number.")
+@click.option("--remove", help="Name of the object to remove.")
+@click.option("--recolor", nargs=2, metavar="OBJECT #RRGGBB", help="Name and new color of the object.")
+def review_fix(shot: str, take: str | None, remove: str | None, recolor: tuple[str, str] | None) -> None:
+    if bool(remove) == bool(recolor):
+        raise click.UsageError("provide exactly one of --remove or --recolor OBJECT #RRGGBB")
+    workspace, ep, library, settings = _review_episode()
+    store = click.get_current_context().obj["review_store"] or RunStore(workspace.root, f"{ep.episode_id}-draft")
+    config = store.config() if store.exists() else _config(ep, library, settings, "draft", shot, 0)
+    runner = EpisodeRunner(workspace.root, config, cli_run.PORTS_FACTORY(config, workspace.root),
+                           lane=cli_run.LANE_FACTORY(config, workspace.root))
+    source = _choose(ep, shot, "kf", take)
+    name, color = recolor or (remove, None)
+    try:
+        click.echo(runner.fix(shot, source, name, color))
+    except (LockBusy, StepStop, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@click.command()
+@EPISODE
+def export(episode: str | None) -> None:
+    """Copy approved cuts to work/keyframes and work/clips for paoma story assemble."""
+    workspace, ep, _, _ = _episode(episode)
+    manifest = workspace.root / ".gflow-next" / "exports" / f"{ep.episode_id}.json"
+    with file_lock(manifest.with_suffix(".lock")):
+        old = read_json(manifest) if manifest.is_file() else {}
+        copies = {}
+        count = 0
+        for shot in ep.shots:
+            sid = shot["id"]
+            keyframe = approved_take(ep.dir, sid)
+            if not keyframe:
+                continue
+            path, sha = keyframe
+            ext = ".jpg" if path.suffix.lower() in {".jpg", ".jpeg"} else ".png"
+            copies[f"work/keyframes/{sid}{ext}"] = path
+            for stage in ("vf", "vd"):
+                video = approved_take(ep.dir, sid, stage)
+                if video and read_meta(video[0]).get("keyframe_sha256") == sha:
+                    copies[f"work/clips/{sid}.mp4"] = video[0]
+                    count += 1
+                    break
+        for relative, path in copies.items():
+            atomic_copy_file(path, ep.dir / relative)
+        for relative in old.keys() - copies.keys():
+            stale = ep.dir / relative
+            if stale.resolve().is_relative_to(ep.dir / "work") and stale.is_file() and sha256_file(stale) == old[relative]:
+                stale.unlink()
+        atomic_write_json(manifest, {rel: sha256_file(src) for rel, src in copies.items()})
+    click.echo(f"Exported {count} approved clips to {ep.dir / 'work'}")
+
+
+def register_episode_commands(group: click.Group) -> None:
+    for cmd in (init, lint, sync, draft, review, final, status, export):
+        group.add_command(cmd)

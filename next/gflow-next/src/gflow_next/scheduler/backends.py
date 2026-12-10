@@ -1,8 +1,7 @@
 """Ports the runner drives, and normalisation of backend receipts into `SubmitReceipt`.
 
     Ports.generation      GenerationPort  upstream `gflow` (video, upscale, keyframe fallback)
-    Ports.flow            FlowProjectPort ensure_media / snapshot (Ego in production)
-    Ports.nb3             Nb3Port         zero-credit Nano Banana 3 through Ego (keyframes, layers)
+    Ports.nb3             EgoFlowProject  generation and quotes through Ego
     Ports.external_image  ExternalImageProvider  codex_gptimage for transparent layers
 
 Any of them may be None: the runner skips the stages that need a missing port and
@@ -11,34 +10,24 @@ says so in the step reason. Nothing here opens a browser or a subprocess.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ..adapters.ego.flow import EgoFlowProject
 
 from ..contracts.common import ErrorEnvelope
 from ..contracts.lifecycle import SubmitPhase
-from ..contracts.ports import FlowProjectPort, GenerationPort
+from ..contracts.ports import GenerationPort
 from ..contracts.receipts import SubmitReceipt
-
-
-@runtime_checkable
-class Nb3Port(Protocol):
-    """The subset of adapters.ego.flow.EgoFlowProject the scheduler uses."""
-
-    def nb3_generate(
-        self, project_id: str, prompt: str, output: Path, *, aspect: str = "16:9", resolution: str = "1K",
-        character_refs: Sequence[Mapping[str, str]] = (), image_refs: Sequence[Path] = (),
-        transparent: bool = False, quote_only: bool = False, checkpoint: Path | None = None,
-        quote_screenshot: Path | None = None,
-    ) -> Mapping[str, Any]: ...
 
 
 @dataclass
 class Ports:
     generation: GenerationPort | None = None
-    flow: FlowProjectPort | None = None
-    nb3: Nb3Port | None = None
+    nb3: EgoFlowProject | None = None
     external_image: Any = None  # adapters.external_image.ExternalImageProvider
 
 
@@ -73,16 +62,18 @@ def from_mapping(job_id: str, attempt_id: str, data: Mapping[str, Any], *, backe
     return SubmitReceipt.model_validate(fields)
 
 
-def from_ego(job_id: str, attempt_id: str, receipt: Mapping[str, Any], output: Path) -> SubmitReceipt:
+def from_ego(job_id: str, attempt_id: str, receipt: Mapping[str, Any], output: Path, *,
+             op: str = "image", model: str = "flow_nano_banana_3") -> SubmitReceipt:
     """An Ego nb3_generate receipt -> SubmitReceipt (phase completed is reported as accepted + outputs)."""
     status = receipt.get("status")
-    phase = str(receipt.get("phase") or ("not_sent" if status != "ok" else "unknown"))
+    phase = str(receipt.get("phase") or "unknown")
     error = None
     if status != "ok":
         error = ErrorEnvelope(code=str(receipt.get("code") or ("needs_user" if status == "needs_user" else
                                                                 "ego_error")),
                               message=str(receipt.get("message") or "Ego operation failed"))
-    outputs = [str(output)] if phase == "completed" and Path(output).is_file() else []
+    outputs = list(receipt.get("outputs") or [str(output)]) if phase == "completed" else []
+    outputs = outputs if all(Path(p).is_file() for p in outputs) else []
     if phase == "completed":
         phase = SubmitPhase.ACCEPTED.value
     if phase not in {p.value for p in SubmitPhase}:
@@ -94,9 +85,10 @@ def from_ego(job_id: str, attempt_id: str, receipt: Mapping[str, Any], output: P
     elif phase in ("unknown", "sending") or (phase == "accepted" and not outputs):
         next_action = "reconcile"
     return SubmitReceipt(
-        job_id=job_id, attempt_id=attempt_id, backend="ego_ui", op="image", phase=phase, charged=charged,
-        next_action=next_action, model_id="flow_nano_banana_3", project_id=receipt.get("project_id"),
-        media_ids=[str(receipt["media_id"])] if receipt.get("media_id") else [], outputs=outputs,
+        job_id=job_id, attempt_id=attempt_id, backend="ego_ui", op=op, phase=phase, charged=charged,
+        next_action=next_action, model_id=model, project_id=receipt.get("project_id"),
+        media_ids=list(receipt.get("media_ids") or ([str(receipt["media_id"])] if receipt.get("media_id") else [])),
+        outputs=outputs,
         quoted_credits=receipt.get("credits"), expected_credits=0, max_credits=0, error=error,
         raw={k: v for k, v in receipt.items() if k in ("status", "code", "message", "phase", "timings_s",
                                                        "credits", "media_id", "upload_cache_hits",

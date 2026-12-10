@@ -5,23 +5,23 @@
       state.json          RunState: every shot's steps (status, digest, outputs, receipts)
       ledger.json         credit ledger (scheduler/ledger.py)
       .run.lock           held by the one process driving this run (runner.EpisodeRunner.run)
-      review/             contact_sheet.png, pending.json, approve.json, reject.json
+      review/             contact_sheet.png, pending.json
       reconcile/<job>.json  reconcile tasks for attempts whose outcome is unknown
       ui/<task_id>/       CU queue (adapters/computer_use.py)
-      shots/<sid>/...     keyframe/video/upscale takes, compiled prompts, checkpoints
-      artifacts.json      registered products per shot
+      shots/<sid>/...     compiled prompts, checkpoints, raw provider downloads
+
+Finished takes and approvals are episode records: episodes/<ep>/takes/, approved.json (takes.py).
 """
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from ..contracts.common import Contract
 from ..jsonio import atomic_write_json, atomic_write_text, read_json
@@ -36,7 +36,7 @@ StepStatus = Literal[
     "pending",  # not started (or reset by a changed input / reject / reconcile not_sent)
     "done",  # finished; `digest` says for which inputs
     "skipped",  # not applicable (reuse keyframe has no QA, draft tier has no upscale)
-    "waiting_review",  # QA gate: needs approve.json / `gflow-next review approve`
+    "waiting_review",  # QA gate: needs approved.json / `gflow-next review approve`
     "waiting_ui",  # a UiTask is in the CU queue
     "unknown",  # submit outcome unknown: budget held, reconcile task written; never resubmitted blindly
     "blocked",  # lint error, card error, no route, budget exceeded, rejected input
@@ -107,6 +107,8 @@ class ShotState(Contract):
 
 
 class RunConfig(Contract):
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)  # old run.json files (workers, reuse_from)
+
     kind: Literal["run_config"] = "run_config"
     schema_version: Literal[1] = 1
     run_id: str
@@ -120,8 +122,8 @@ class RunConfig(Contract):
     registry: str | None = None
     keyframe_backend: Literal["auto", "ego", "upstream"] = "auto"
     submit_interval_s: float = 45.0
-    workers: int = 4
-    reuse_from: str | None = None
+    episode_workflow: bool = False
+    draft_count: int = Field(2, ge=2, le=4)
     created_at: str = Field(default_factory=now)
 
 
@@ -158,15 +160,13 @@ def resolve_run_id(root: Path, run_id: str | None) -> str:
 
 
 class RunStore:
-    """Load/modify/save state.json. Every mutation goes through `edit()` (thread + file lock)."""
+    """Load/modify/save state.json. Every mutation goes through `edit()` (file lock)."""
 
     def __init__(self, root: Path, run_id: str):
         self.root = Path(root).resolve()
         self.run_id = run_id
         self.dir = run_path(self.root, run_id)
-        self._lock = threading.RLock()
 
-    # ---------------------------------------------------------------- paths
     @property
     def state_path(self) -> Path:
         return self.dir / "state.json"
@@ -184,7 +184,6 @@ class RunStore:
             raise ValueError(f"invalid shot id {shot_id!r}")
         return self.dir / "shots" / shot_id
 
-    # ---------------------------------------------------------------- config
     def write_config(self, config: RunConfig) -> None:
         atomic_write_json(self.config_path, config.model_dump(mode="json"))
         latest = runs_root(self.root) / LATEST
@@ -194,10 +193,14 @@ class RunStore:
     def config(self) -> RunConfig:
         return RunConfig.model_validate(read_json(self.config_path))
 
+    @property
+    def episode_dir(self) -> Path:
+        """episodes/<ep>/ of this run (takes/, approved.json)."""
+        return Path(self.config().episode).parent
+
     def exists(self) -> bool:
         return self.state_path.exists()
 
-    # ---------------------------------------------------------------- state
     def load(self) -> RunState:
         return RunState.model_validate(read_json(self.state_path))
 
@@ -209,7 +212,7 @@ class RunStore:
 
     @contextmanager
     def edit(self, create: tuple[str, str] | None = None) -> Iterator[RunState]:
-        with self._lock, file_lock(self.dir / ".state.lock"):
+        with file_lock(self.dir / ".state.lock"):
             if self.state_path.exists():
                 state = self.load()
             elif create is not None:
@@ -229,8 +232,7 @@ class RunStore:
             return s.model_copy(deep=True)
 
     def step(self, shot_id: str, step: str) -> StepState:
-        with self._lock:
-            return self.load().shots[shot_id].step(step).model_copy(deep=True)
+        return self.load().shots[shot_id].step(step).model_copy(deep=True)
 
     def event(self, **fields: Any) -> None:
         with self.edit() as st:

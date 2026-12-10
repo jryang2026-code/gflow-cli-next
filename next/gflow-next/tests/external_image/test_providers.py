@@ -1,19 +1,12 @@
-import base64
-import io
 import json
 from pathlib import Path
-from typing import ClassVar
-from urllib.error import HTTPError
 
 import pytest
 from PIL import Image
 
-from gflow_next.adapters import external_image as image_adapter
 from gflow_next.adapters.external_image import (
     CodexGptImageProvider,
     ExternalImageError,
-    ExternalImageProvider,
-    OpenAIImagesAPIProvider,
 )
 from gflow_next.contracts.prompt import CompiledPrompt, RefUse
 from gflow_next.jsonio import sha256_file
@@ -103,7 +96,6 @@ def test_codex_original_png_and_recovery(tmp_path, monkeypatch, fake_codex, mode
     _png(ref_a)
     _png(ref_b)
     provider = CodexGptImageProvider(codex=executable, timeout_s=0.5)
-    assert isinstance(provider, ExternalImageProvider)
     output = tmp_path / "output" / "image.png"
     receipt = provider.generate_with_receipt(_prompt(ref_a, ref_b), output, transparent=True, expected_size=(64, 48))
     assert receipt.provider == "codex_gptimage"
@@ -168,64 +160,3 @@ def test_codex_refuses_an_api_key_login(tmp_path, monkeypatch, fake_codex):
         CodexGptImageProvider(codex=executable).generate(_prompt(), tmp_path, max_usd_micros=0)
     assert failure.value.code == "auth_required"
     assert not home.exists()
-
-
-class _APIResponse(io.BytesIO):
-    headers: ClassVar[dict[str, str]] = {"x-request-id": "req-test"}
-
-
-@pytest.mark.parametrize("has_ref", [False, True])
-def test_images_api_explicit_authorization_and_mock_transport(tmp_path, monkeypatch, has_ref):
-    fixture = tmp_path / "test.png"
-    _png(fixture, size=(1024, 1024))
-    png = fixture.read_bytes()
-    prompt = _prompt(fixture) if has_ref else _prompt()
-    output = tmp_path / "out.png"
-    calls = []
-
-    def urlopen(request, *, timeout):
-        calls.append((request, timeout))
-        return _APIResponse(json.dumps({
-            "data": [{"b64_json": base64.b64encode(png).decode()}],
-            "usage": {"image_tokens": 1},
-        }).encode())
-
-    monkeypatch.setattr(image_adapter, "urlopen", urlopen)
-    for provider in (OpenAIImagesAPIProvider(api_key="test"), OpenAIImagesAPIProvider(allow_paid=True)):
-        with pytest.raises(ExternalImageError) as failure:
-            provider.generate_with_receipt(prompt, output, transparent=True, max_usd_micros=300_000)
-        assert failure.value.code == "paid_disabled"
-    provider = OpenAIImagesAPIProvider(api_key="explicit-test-key", allow_paid=True)
-    with pytest.raises(ExternalImageError) as failure:
-        provider.generate_with_receipt(prompt, output, transparent=True, max_usd_micros=1)
-    assert failure.value.code == "budget_exceeded"
-    assert calls == []
-
-    receipt = provider.generate_with_receipt(prompt, output, transparent=True, max_usd_micros=300_000)
-    assert receipt.request_id == "req-test"
-    assert receipt.usage == {"image_tokens": 1}
-    assert receipt.size == (1024, 1024)
-    assert receipt.sha256 == sha256_file(fixture)
-    assert receipt.provider == "openai_images_api"
-    (request, _), = calls
-    assert request.get_header("Authorization") == "Bearer explicit-test-key"
-    if has_ref:
-        assert request.full_url.endswith("/edits")
-        assert 'name="image[]"' in request.data.decode(errors="ignore")
-        assert png in request.data
-    else:
-        assert request.full_url.endswith("/generations")
-        assert json.loads(request.data)["background"] == "transparent"
-
-
-def test_images_api_mock_rate_limit(tmp_path, monkeypatch):
-    def urlopen(request, *, timeout):
-        raise HTTPError(request.full_url, 429, "mock limit", {"Retry-After": "60"}, None)
-
-    monkeypatch.setattr(image_adapter, "urlopen", urlopen)
-    provider = OpenAIImagesAPIProvider(api_key="explicit-test-key", allow_paid=True)
-    with pytest.raises(ExternalImageError) as failure:
-        provider.generate(_prompt(), tmp_path, max_usd_micros=300_000)
-    assert failure.value.code == "quota_exhausted"
-    assert failure.value.retry_at == "60"
-    assert not (tmp_path / "image.png").exists()

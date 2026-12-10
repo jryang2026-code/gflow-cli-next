@@ -92,10 +92,10 @@ class Harness:
                **kw: Any) -> RunConfig:
         return RunConfig(run_id=run_id, episode=str(self.episode.path), library=str(self.library), tier=tier,
                          shots=shots or FIRST_FIVE, max_credits=max_credits, project_id=PROJECT,
-                         submit_interval_s=self.interval_s, workers=kw.pop("workers", 4), **kw)
+                         submit_interval_s=self.interval_s, **kw)
 
     def ports(self) -> Ports:
-        return Ports(generation=self.generation, flow=self.flow, nb3=self.nb3, external_image=self.external)
+        return Ports(generation=self.generation, nb3=self.nb3, external_image=self.external)
 
     def lane(self) -> FlowLane:
         return FlowLane(self.root / ".gflow-next" / "flow_lane.json", interval_s=self.interval_s,

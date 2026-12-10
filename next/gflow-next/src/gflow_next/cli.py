@@ -10,11 +10,16 @@ from typing import Any
 import click
 
 from . import __version__
-from .assets.cards import CardLibrary
+from .adapters.ego.cli_features import ego_features
+from .assets.cards import CardLibrary, load_library
 from .assets.importer import import_episode
 from .cli_compose import compose_cmd
 from .cli_cu import cu
-from .contracts import ContractError, export_schemas
+from .cli_doctor import doctor
+from .cli_ego import ego
+from .cli_episode import register_episode_commands
+from .cli_run import reconcile_cmd, resume_cmd
+from .cli_sync import sync
 from .contracts.shot import ShotSpec
 from .episode import EpisodeSource, legacy_keyframe_prompt, legacy_keyframe_refs, legacy_video_prompt
 from .jsonio import atomic_write_json, read_json
@@ -34,38 +39,33 @@ def _emit(data: Any) -> None:
 def _load_library(library: Path | None, ep: EpisodeSource | None) -> CardLibrary:
     if library:
         if not library.exists():
-            raise click.ClickException(f"library {library} does not exist (run `gflow-next cards import-episode`)")
-        return CardLibrary.load(library)
+            raise click.ClickException(f"library {library} does not exist (run `gflow-next x cards import-episode`)")
+        return load_library(library, ep) if ep else CardLibrary.load(library)
     if ep is None:
         raise click.ClickException("pass --library or --episode")
     return import_episode(ep)
 
 
-def _shots(lib: CardLibrary, ep: EpisodeSource) -> list[ShotSpec]:
-    shots = lib.shots.get(ep.episode_id)
-    if not shots:
-        raise click.ClickException(
-            f"library has no shots for {ep.episode_id}; run `gflow-next cards import-episode {ep.path}`")
-    return shots
-
-
 def _shot(lib: CardLibrary, ep: EpisodeSource, shot_id: str) -> ShotSpec:
-    for s in _shots(lib, ep):
-        if s.id == shot_id:
-            return s
+    if shot := lib.episode_shots(ep.episode_id).get(shot_id):
+        return shot
     raise click.ClickException(f"no shot {shot_id!r} in {ep.episode_id}")
 
 
 @click.group()
 @click.version_option(__version__, prog_name="gflow-next")
 def main() -> None:
-    """gflow-next: cards, prompt compiler, lint, routing, and the episode scheduler (run/review/resume)."""
+    """Prepare, review and export episode takes."""
 
 
-# ---------------------------------------------------------------------------------------- cards
 
 
 @main.group()
+def x() -> None:
+    """Advanced tools and run recovery."""
+
+
+@x.group()
 def cards() -> None:
     """Character / scene / prop cards and the style bible."""
 
@@ -91,7 +91,7 @@ def cards_import_episode(production: Path, library: Path, force: bool) -> None:
     click.echo(f"library {library}: {len(lib.characters)} characters, {len(lib.sets)} scenes, "
                f"{len(lib.props)} props, {len(shots)} shots for {ep.episode_id}")
     click.echo(f"changed: {', '.join(changed[:12])}{' …' if len(changed) > 12 else ''}")
-    click.echo("all imported cards are drafts: edit them, then run `gflow-next cards validate`.")
+    click.echo("all imported cards are drafts: edit them, then run `gflow-next x cards validate`.")
 
 
 @cards.command("import-r4")
@@ -168,10 +168,9 @@ def cards_validate(library: Path | None, no_files: bool, as_json: bool) -> None:
         sys.exit(1)
 
 
-# ---------------------------------------------------------------------------------------- prompt
 
 
-@main.group()
+@x.group()
 def prompt() -> None:
     """Compile and lint prompts."""
 
@@ -294,86 +293,9 @@ def prompt_lint(file: Path | None, text: str | None, target: str | None, product
         sys.exit(EXIT_BLOCKED)
 
 
-# ---------------------------------------------------------------------------------------- plan
 
 
-@main.command("plan")
-@click.option("--episode", "production", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True)
-@library_option
-@click.option("--policy", type=click.Path(exists=True, dir_okay=False, path_type=Path),
-              help="YAML routing policy (video_resolution, account_tier, authorized_external, ...).")
-@click.option("--registry", type=click.Path(exists=True, dir_okay=False, path_type=Path), envvar="GFLOW_NEXT_REGISTRY",
-              help="Model registry YAML (default: the packaged data/model_registry.yaml).")
-@click.option("--no-compile", is_flag=True, help="Route only; skip prompt compilation and lint.")
-@click.option("--out", type=click.Path(dir_okay=False, path_type=Path), help="Write the EpisodePlan JSON here.")
-@click.option("--summary", is_flag=True, help="Print a per-shot table instead of the JSON.")
-def plan_cmd(production: Path, library: Path | None, policy: Path | None, registry: Path | None, no_compile: bool,
-             out: Path | None, summary: bool) -> None:
-    """Dry-run the whole episode: keyframe -> QA -> video -> upscale DAG with routes and estimated credits."""
-    from .routing import RoutingPolicy, load_registry, plan_episode
-
-    ep = EpisodeSource.load(production)
-    lib = _load_library(library, ep)
-    shots = _shots(lib, ep)
-    plan = plan_episode(ep.episode_id, shots, lib, load_registry(registry), RoutingPolicy.load(policy),
-                        compile_prompts=not no_compile)
-    missing = [s["id"] for s in ep.shots if s["id"] not in {x.id for x in shots}]
-    if missing:
-        plan.warnings.append(f"shots in production.json but not in the library: {missing}")
-    record = plan.model_dump(mode="json")
-    if out:
-        atomic_write_json(out, record)
-    if not summary:
-        _emit(record)
-        return
-    for e in plan.entries:
-        r = e.route
-        lint = f"lint {e.prompt.lint_score}{' BLOCKED' if e.prompt.lint_blocked else ''}" if e.prompt else ""
-        click.echo(f"{e.job.job_id:<14} {r.backend:<14} {r.model_id!s:<28} "
-                   f"{r.estimated_cost.amount:>4} {r.estimated_cost.unit:<12} {lint}")
-    t = plan.totals
-    click.echo(f"\n{len(plan.shots)} shots · keyframes: {t['keyframe_generate']} new, {t['keyframe_reuse']} reused · "
-               f"video {t['video_by_model']} · {t['flow_credits']} Flow credits · "
-               f"{t['lint_blocked']}/{t['prompts_compiled']} prompts blocked by lint")
-    est = t.get("estimates") or {}
-    if est:  # P1: both passes, whatever --policy quality was
-        click.echo(f"estimate · draft {est['draft']['flow_credits']} credits {est['draft']['video_by_model']} · "
-                   f"final {est['final']['flow_credits']} (split >10s shots: {est['final']['flow_credits_if_split']})")
-    for w in plan.warnings:
-        click.echo(f"warning: {w}")
-
-
-# ---------------------------------------------------------------------------------------- misc
-
-
-@main.group()
-def schemas() -> None:
-    """v1 JSON Schemas of the contracts."""
-
-
-@schemas.command("export")
-@click.option("--out", type=click.Path(file_okay=False, path_type=Path),
-              default=lambda: str(Path(__file__).parent / "schemas"), show_default="package schemas/")
-def schemas_export(out: Path) -> None:
-    for p in export_schemas(Path(out)):
-        click.echo(p)
-
-
-@schemas.command("check")
-@click.argument("record", type=click.Path(exists=True, dir_okay=False, path_type=Path))
-def schemas_check(record: Path) -> None:
-    """Parse a contract record (dispatching on its `kind`)."""
-    from .contracts import parse_contract
-
-    try:
-        obj = parse_contract(read_json(record))
-    except ContractError as exc:
-        _emit(exc.envelope().model_dump(mode="json"))
-        sys.exit(1)
-    click.echo(f"ok: {obj.__class__.__name__}")
-
-
-@main.command("registry")
+@x.command("registry")
 @click.option("--registry", type=click.Path(exists=True, dir_okay=False, path_type=Path), envvar="GFLOW_NEXT_REGISTRY")
 def registry_cmd(registry: Path | None) -> None:
     """List models in the registry."""
@@ -385,20 +307,14 @@ def registry_cmd(registry: Path | None) -> None:
         click.echo(f"{mid:<34} {m.get('kind', ''):<6} {m.get('status', ''):<8} {m.get('surface', '')}")
 
 
-from .cli_doctor import doctor as _doctor  # P1
-from .cli_timings import timings as _timings  # P1
+for command in ego.commands.values():
+    ego_features.add_command(command)
 
-main.add_command(_doctor)
-main.add_command(_timings)
+x.add_command(ego_features, "ego")
+for command in (doctor, cu, compose_cmd, resume_cmd, reconcile_cmd, sync):
+    x.add_command(command)
 
-main.add_command(cu)
-main.add_command(compose_cmd)
-
-from .cli_run import register_run_commands  # P7
-from .cli_sync import register_flow_commands
-
-register_flow_commands(main)
-register_run_commands(main)
+register_episode_commands(main)
 
 if __name__ == "__main__":  # pragma: no cover
     main()

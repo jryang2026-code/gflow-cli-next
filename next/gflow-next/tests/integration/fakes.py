@@ -210,19 +210,25 @@ class FakeNb3:
         self.size: tuple[int, int] = (320, 180)
         self.behaviors: dict[str, list[str]] = defaultdict(list)
         self.calls: list[dict[str, Any]] = []
+        self.video_calls: list[dict[str, Any]] = []
+        self.edit_calls: list[dict[str, Any]] = []
+        self.omni_quote = 33
         self.lock = threading.Lock()
         self.flight = flight
 
     def nb3_generate(self, project_id: str, prompt: str, output: Path, *, aspect: str = "16:9",
                      resolution: str = "1K", character_refs: Any = (), image_refs: Any = (),
                      transparent: bool = False, quote_only: bool = False, checkpoint: Path | None = None,
-                     quote_screenshot: Path | None = None) -> dict[str, Any]:
+                     quote_screenshot: Path | None = None, count: int = 1, thinking: str | None = None
+                     ) -> dict[str, Any]:
         output = Path(output)
         key = output.stem.rsplit("-a", 1)[0]  # "s02-keyframe" or "s04-keyframe-ben"
         with self.lock:
             mode = self.behaviors[key].pop(0) if self.behaviors[key] else "ok"
             self.calls.append({"key": key, "prompt": prompt, "refs": [str(p) for p in image_refs],
-                               "transparent": transparent, "mode": mode, "output": str(output)})
+                               "transparent": transparent, "mode": mode, "output": str(output),
+                               "count": count, "resolution": resolution, "thinking": thinking,
+                               "character_refs": character_refs, "aspect": aspect})
         if self.flight:
             self.flight.start(key)
         checkpoint = checkpoint or output.with_suffix(".flow.json")
@@ -252,6 +258,39 @@ class FakeNb3:
                     "phase": "accepted", "credits": 0, "media_id": media, "project_id": project_id}
         receipt = {"status": "ok", "phase": "completed", "credits": 0, "media_id": media, "project_id": project_id,
                    "timings_s": {"total": 1.0}}
+        extra = [png(output.with_stem(f"{output.stem}-{i:02}"), (220, 180, (i + len(self.calls)) % 256))
+                 for i in range(2, count + 1)]
+        receipt.update(outputs=[str(p) for p in [output, *extra]],
+                       media_ids=[media, *(str(uuid.uuid4()) for p in extra)])
+        atomic_write_json(checkpoint, receipt)
+        return receipt
+
+    def video_frames(self, project_id, prompt, output, **options):
+        return self._video("frames", output, options)
+
+    def video_ingredients(self, project_id, prompt, output, **options):
+        return self._video("ingredients", output, options)
+
+    def _video(self, mode, output, options):
+        self.video_calls.append({"mode": mode, **options})
+        if options.get("quote_only"):
+            assert options["model"] == "omni"
+            return {"status": "ok", "credits": self.omni_quote, "phase": "not_sent"}
+        assert options["model"] == "lp"
+        if mode == "ingredients":
+            assert options["duration"] == 8
+        outputs = [output.with_stem(f"{output.stem}-{i}") for i in range(options["count"])]
+        for i, path in enumerate(outputs):
+            path.write_bytes(f"fake video {output.name} {i}".encode())
+        receipt = {"status": "ok", "phase": "completed", "credits": 0,
+                   "outputs": [str(p) for p in outputs], "media_ids": [str(uuid.uuid4()) for _ in outputs]}
+        atomic_write_json(options["checkpoint"], receipt)
+        return receipt
+
+    def nb3_edit(self, project_id, source, name, action, output, *, color, checkpoint):
+        self.edit_calls.append({"source": source, "name": name, "action": action, "color": color})
+        png(output, (126, 220, 142))
+        receipt = {"status": "ok", "phase": "completed", "credits": 0, "media_id": str(uuid.uuid4())}
         atomic_write_json(checkpoint, receipt)
         return receipt
 

@@ -1,15 +1,11 @@
 from __future__ import annotations
 
-import jsonschema
 import yaml
 
-from gflow_next.contracts import json_schemas
 from gflow_next.contracts.shot import ShotSpec
 from gflow_next.routing import (
     RoutingPolicy,
-    estimate_passes,
     load_registry,
-    plan_episode,
     route_keyframe,
     route_video,
     shot_features,
@@ -19,42 +15,6 @@ from gflow_next.routing import (
 )
 
 from .conftest import EPISODE_ID
-
-
-def _plan(lib, **pol):
-    return plan_episode(EPISODE_ID, lib.shots[EPISODE_ID], lib, load_registry(), RoutingPolicy(**pol))
-
-
-def test_episode_plan_dag(episode):
-    from gflow_next.assets.importer import import_episode
-
-    lib = import_episode(episode)
-    plan = _plan(lib)
-    assert len(plan.shots) == 28
-    jobs = {e.job.job_id: e for e in plan.entries}
-    assert plan.totals["keyframe_reuse"] == 6 and plan.totals["keyframe_generate"] == 22
-    for sid in plan.shots:
-        kf, video, up = jobs[f"{sid}-keyframe"], jobs[f"{sid}-video"], jobs[f"{sid}-upscale"]
-        if kf.route.backend == "local":  # reused plate: no QA job
-            assert f"{sid}-qa" not in jobs and video.job.depends_on == [kf.job.job_id]
-        else:
-            qa = jobs[f"{sid}-qa"]
-            assert qa.job.depends_on == [kf.job.job_id] and video.job.depends_on == [qa.job.job_id]
-            assert kf.route.model_id == "flow_nano_banana_3" and kf.prompt is not None
-        assert up.job.depends_on == [video.job.job_id]
-    assert len(plan.entries) == 28 * 3 + 22
-    # every Ben shot is 8-12 s with motion -> Omni 720p: 3 credits/s up to 10 s, 6/s beyond; 1080p upscale free
-    reg = load_registry()
-    omni = reg.models["flow_omni_1_2_flash"]
-    expected = sum(video_credits(omni, s.duration, "720p") for s in lib.shots[EPISODE_ID])
-    assert plan.totals["video_by_model"] == {"flow_omni_1_2_flash": 28}
-    assert plan.totals["flow_credits"] == expected == 816
-    est = plan.totals["estimates"]
-    assert est["final"]["flow_credits"] == 816 and est["final"]["split_saves"] == 12  # s22, s28 are 12 s
-    assert est["final"]["flow_credits_if_split"] == 804
-    assert est["draft"] == {"flow_credits": 0, "video_by_model": {"flow_veo_3_1_lite_lp": 28}}
-    assert plan.totals["prompts_compiled"] == 50
-    jsonschema.validate(plan.model_dump(mode="json"), json_schemas()["episode_plan"])
 
 
 def test_static_short_shot_prefers_veo(curated):
@@ -80,24 +40,12 @@ def test_transparent_layers_stay_on_flow_nb3(curated):
     assert plain.estimated_cost.amount == 0 and plain.estimated_cost.unit == "flow_credits"
     assert plain.alternatives[0].startswith("codex_gpt_image")
     assert not any("gemini" in a for a in plain.alternatives)
-    # listing the API is not enough: paid spend must be allowed explicitly
-    listed = route_keyframe(shot, shot_features(shot), reg,
-                            RoutingPolicy(authorized_external=["gemini_api_nano_banana_3"]))
-    assert not any("gemini" in a for a in listed.alternatives)
-    paid = route_keyframe(shot, shot_features(shot), reg,
-                          RoutingPolicy(authorized_external=["gemini_api_nano_banana_3"], allow_paid_api=True))
-    assert paid.model_id == "flow_nano_banana_3" and any("gemini_api" in a for a in paid.alternatives)
-
-
-def test_gpt_image_pin_uses_codex_lane_unless_paid_allowed(curated):
+def test_gpt_image_pin_uses_codex_lane(curated):
     reg = load_registry()
     shot = curated.episode_shots(EPISODE_ID)["s20"]
     shot = shot.model_copy(update={"keyframe": shot.keyframe.model_copy(update={"model": "gpt-image"})})
     r = route_keyframe(shot, shot_features(shot), reg, RoutingPolicy())
     assert r.backend == "external_image" and r.model_id == "codex_gpt_image" and r.estimated_cost.amount == 0
-    paid = route_keyframe(shot, shot_features(shot), reg, RoutingPolicy(
-        authorized_external=["openai_gpt_image_2_6_sunburst"], allow_paid_api=True))
-    assert paid.model_id == "openai_gpt_image_2_6_sunburst" and paid.estimated_cost.unit == "usd_micros"
 
 
 def test_nano_pro_and_retired_models_never_selected(curated):
@@ -154,8 +102,6 @@ def test_final_long_shot_reports_split(curated):
     r = route_video(shot, shot_features(shot), reg, RoutingPolicy())
     assert r.model_id == "flow_omni_1_2_flash" and r.estimated_cost.amount == 42
     assert any(a.startswith("split into 2 shots") and "saves 6" in a for a in r.alternatives)
-    est = estimate_passes([shot], curated, reg, RoutingPolicy())
-    assert est["final"]["flow_credits"] == 42 and est["final"]["flow_credits_if_split"] == 36
 
 
 def test_registry_is_data(tmp_path, monkeypatch, curated):

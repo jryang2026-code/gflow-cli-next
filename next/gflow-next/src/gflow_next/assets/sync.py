@@ -10,6 +10,13 @@ from typing import Any, Literal
 
 from ..contracts.ports import FlowProjectPort
 from ..jsonio import atomic_write_json, digest, read_json, sha256_file
+from ..naming import (
+    flow_character_name,
+    flow_collection_name,
+    flow_identity_line,
+    flow_style_name,
+    strip_identity_line,
+)
 from .cards import CardLibrary, FlowBinding, RefImage, _card_refs
 
 ENTITY_KIND = {"character": "character", "set": "collection", "prop": "collection", "style": "style_memory"}
@@ -41,7 +48,8 @@ def _entries(library: CardLibrary):
         for card_id, card in sorted(library.table(kind).items()):
             yield f"{kind}:{card_id}", kind, card_id, card
     if library.style:
-        yield "style:style_bible", "style", "style_bible", library.style
+        card_id = library.style.id or "style_bible"
+        yield f"style:{card_id}", "style", card_id, library.style
 
 
 def _local_digest(library: CardLibrary, kind: str, card_id: str, enabled: bool) -> str:
@@ -67,6 +75,16 @@ def _remote_fields(kind: str, remote: Mapping[str, Any]) -> dict[str, Any]:
 
 def _enabled(enable_style: bool | None, base: Mapping[str, Any]) -> bool:
     return bool(base.get("enabled")) if enable_style is None else enable_style
+
+
+def _name(library: CardLibrary, kind: str, card_id: str, card: Any) -> str:
+    if not library.series:
+        return "gflow-next Style Bible" if kind == "style" else card.name
+    if kind == "style":
+        return flow_style_name(card_id, card.revision)
+    if kind == "character":
+        return flow_character_name(card.name, card.name_zh, card_id)
+    return flow_collection_name(library.series, kind)
 
 
 def plan_sync(
@@ -101,8 +119,15 @@ def plan_sync(
                 action, reason = "conflict", "previous_write_requires_readback"
         elif binding and binding.project_id not in {None, project_id}:
             action, reason = "conflict", "card_bound_to_another_project"
+        elif entity_id is None and library.series and kind in {"set", "prop"}:
+            known = {item.get("entity_id") for key, item in baseline.items() if key.startswith(f"{kind}:")}
+            names = [item for item in indexed[remote_kind].values() if item["name"] == _name(library, kind, card_id, card)]
+            if any(item["id"] not in known for item in names):
+                action, reason = "conflict", "unbound_name_already_exists"
+            else:
+                action, reason = "push", "local_only"
         elif entity_id is None:
-            name = "gflow-next Style Bible" if kind == "style" else card.name
+            name = _name(library, kind, card_id, card)
             if any(item["name"] == name for item in indexed[remote_kind].values()):
                 action, reason = "conflict", "unbound_name_already_exists"
             else:
@@ -122,6 +147,10 @@ def plan_sync(
                 action, reason = "pull", "remote_changed"
             else:
                 action, reason = "skip", "unchanged"
+        if action == "push" and kind != "style" and not any(
+            ref.path or ref.flow_media_id for ref in _card_refs(kind, card)
+        ):
+            action, reason = "skip", "no_reference_media"
         plan.append(SyncEntry(key, action, reason, entity_id, local, remote))
     return plan
 
@@ -160,15 +189,18 @@ def _change(
     port: FlowProjectPort, project_id: str, library: CardLibrary, item: SyncEntry, card: Any,
     kind: str, card_id: str, base: Mapping[str, Any], enabled: bool,
 ) -> tuple[dict[str, Any], dict[str, str]]:
-    data = {"kind": ENTITY_KIND[kind], "entity_id": item.entity_id}
+    data = {"kind": ENTITY_KIND[kind], "entity_id": item.entity_id, "name": _name(library, kind, card_id, card)}
     if kind == "style":
-        return {**data, "name": "gflow-next Style Bible", "description": _style_description(card),
+        return {**data, "description": _style_description(card),
                 "enabled": enabled}, {}
     media = _media_bindings(port, project_id, library, kind, card_id, card)
-    data.update(name=card.name, media_ids=list(dict.fromkeys(media.values())),
+    data.update(media_ids=list(dict.fromkeys(media.values())),
                 previous_media_ids=list(base.get("media_ids", {}).values()))
     if kind == "character":
-        data.update(description=card.canonical_descriptor,
+        desc = card.canonical_descriptor
+        if library.series:
+            desc += "\n" + flow_identity_line(card_id, card.revision)
+        data.update(description=desc,
                     voice=(card.voice or {}).get("preset") or (card.voice or {}).get("name"))
     return data, media
 
@@ -201,7 +233,7 @@ def _apply_pull(kind: str, card: Any, remote: dict[str, Any], base: Mapping[str,
         elif kind == "character":
             if "portrait_id" in remote and remote["portrait_id"] not in base.get("media_ids", {}).values():
                 raise ValueError("Map the changed Flow portrait to the card before pulling this character.")
-            card.canonical_descriptor = remote["description"]
+            card.canonical_descriptor = strip_identity_line(remote["description"])
             card.voice = {**(card.voice or {}), "preset": remote["voice"]} if remote["voice"] else None
         card.name = remote["name"]
     card.revision += 1
@@ -252,6 +284,13 @@ def _apply(
         entity_id = item.entity_id
         if direction == "push":
             change, media = _change(port, project_id, library, item, card, kind, card_id, base, enabled)
+            related = [v for k, v in baseline.items() if k != item.key and k.startswith(f"{kind}:")
+                       and v.get("entity_id")] if library.series and kind in {"set", "prop"} else []
+            if related:
+                change["entity_id"] = related[0]["entity_id"]
+                change["media_ids"] = list(dict.fromkeys([
+                    *change["media_ids"], *(mid for row in related for mid in row.get("media_ids", {}).values())
+                ]))
             baseline[item.key] = {**base, "phase": "pending"}
             atomic_write_json(path, baseline)
             try:
@@ -264,6 +303,8 @@ def _apply(
                 raise
             entity_id = receipt["entity_id"]
             remote = _remote_fields(ENTITY_KIND[kind], receipt["entity"])
+            for row in related:
+                row["remote_digest"] = digest(remote)
         else:
             assert item.remote is not None
             remote = item.remote
@@ -275,16 +316,19 @@ def _apply(
             raise ValueError(f"{item.key} changed on disk during synchronization.")
         synced_at = datetime.now(UTC).isoformat()
         if kind == "style":
-            card_path = root / "style" / "style_bible.json"
+            card_path = root / "sty" / card_id / "card.json" if library.series else root / "style" / "style_bible.json"
+            if library.series:
+                card.flow_binding = FlowBinding(project_id=project_id, entity_id=entity_id, name=remote["name"], entity_kind="style_memory",
+                                                last_synced_at=synced_at, state="bound", revision=card.revision)
         else:
             card_dir = library.card_dir(kind, card_id)
             assert card_dir is not None
             card_path = card_dir / "card.json"
             card.flow_binding = FlowBinding(
-                project_id=project_id, entity_id=entity_id,
-                entity_kind="character" if kind == "character" else "scene",
+                project_id=project_id, entity_id=entity_id, name=remote["name"],
+                entity_kind=ENTITY_KIND[kind] if library.series or kind == "character" else "scene",
                 media_ids={sha: mid for sha, mid in media.items() if not sha.startswith("flow:")},
-                last_synced_at=synced_at, state="bound",
+                last_synced_at=synced_at, state="bound", revision=card.revision,
             )
         atomic_write_json(card_path, card.model_dump(mode="json", exclude_none=True))
         baseline[item.key] = {

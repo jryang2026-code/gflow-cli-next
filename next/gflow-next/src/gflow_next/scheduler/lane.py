@@ -121,12 +121,19 @@ class FlowLane:
             self._write(data)
 
     @contextmanager
-    def write(self) -> Iterator[None]:
-        """Exclusive Flow write (upload, entity save) without the submit spacing."""
+    def write(self, *, wait_for_backoff: bool = False) -> Iterator[None]:
+        """Serialize uploads, entity changes and composer quotes."""
         with file_lock(self.lock_path):
-            if self._read().get("paused"):
+            data = self._read()
+            if data.get("paused"):
                 raise LanePaused("Flow lane is paused after repeated unusual-activity signals")
+            if wait_for_backoff:
+                self._wait(float(data.get("backoff_until") or 0))
             yield
+
+    def _wait(self, ready_at: float) -> None:
+        while (delay := ready_at - self.clock()) > 0:
+            self.sleep(delay)
 
     @contextmanager
     def submit(self, job_id: str) -> Iterator[None]:
@@ -138,8 +145,7 @@ class FlowLane:
             last = data.get("last_submit_at")
             ready_at = max(float(data.get("backoff_until") or 0.0),
                            (float(last) + self.interval_s) if last is not None else 0.0)
-            while (wait := ready_at - self.clock()) > 0:
-                self.sleep(wait)
+            self._wait(ready_at)
             data.update(last_submit_at=self.clock(), last_job=job_id, submits=int(data.get("submits", 0)) + 1)
             self._write(data)
             yield

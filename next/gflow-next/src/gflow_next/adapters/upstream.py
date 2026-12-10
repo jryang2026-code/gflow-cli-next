@@ -9,7 +9,6 @@ Covered (gflow 0.116 flags, read from `--help`):
 - video t2v / i2v / r2v: --model, --aspect, --duration, --resolution (Omni only), --count, --ref,
   --initial-frame/--end-frame, --max-credits, --project
 - video upscale <media_id> --scale
-- credits user (balance read)
 
 The argv is always a list (never a shell string), options come first, then `--`, then
 positionals, so a prompt starting with "-" cannot be parsed as an option.
@@ -45,7 +44,6 @@ from ..contracts.jobs import RoutePlan
 from ..contracts.lifecycle import SubmitPhase, check_transition
 from ..contracts.receipts import SubmitReceipt
 from ..jsonio import atomic_copy_file, atomic_write_json, digest, read_json
-from ..observability import NullRecorder, TimingRecorder
 
 GFLOW_BIN = "gflow"  # resolved on PATH; override with GFLOW_NEXT_GFLOW_BIN or UpstreamAdapter(gflow_bin=...)
 GFLOW_BIN_ENV = "GFLOW_NEXT_GFLOW_BIN"
@@ -81,7 +79,6 @@ class UpstreamError(Exception):
                              details={"phase": SubmitPhase.NOT_SENT.value, "charged": "no", **self.details})
 
 
-# --------------------------------------------------------------------------- output parsing
 
 
 def parse_json_output(stdout: str) -> dict[str, Any] | None:
@@ -208,7 +205,6 @@ def interpret(op: str, exit_code: int | None, stdout: str, *, timed_out: bool = 
     return res
 
 
-# --------------------------------------------------------------------------- process runner
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
@@ -227,9 +223,8 @@ def _kill_group(proc: subprocess.Popen) -> None:
 
 def _run(argv: list[str], *, timeout: float, env: Mapping[str, str] | None = None,
          cwd: Path | None = None) -> dict[str, Any]:
-    """Run argv; report exit code, output, time to first output byte, and whether it timed out."""
+    """Run argv; report exit code, output, elapsed time and whether it timed out."""
     t0 = time.perf_counter()
-    first: list[float] = []
     chunks: dict[str, list[str]] = {"stdout": [], "stderr": []}
     # its own session/process group: a timeout must also stop gflow's Chrome/Playwright children
     proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
@@ -238,8 +233,6 @@ def _run(argv: list[str], *, timeout: float, env: Mapping[str, str] | None = Non
 
     def pump(stream: Any, key: str) -> None:
         for line in iter(stream.readline, ""):
-            if not first:
-                first.append(time.perf_counter() - t0)
             chunks[key].append(line)
         stream.close()
 
@@ -256,11 +249,9 @@ def _run(argv: list[str], *, timeout: float, env: Mapping[str, str] | None = Non
     for th in threads:
         th.join(timeout=5)
     return {"exit_code": proc.returncode, "stdout": "".join(chunks["stdout"]), "stderr": "".join(chunks["stderr"]),
-            "timed_out": timed_out, "elapsed_s": time.perf_counter() - t0,
-            "first_output_s": first[0] if first else None}
+            "timed_out": timed_out, "elapsed_s": time.perf_counter() - t0}
 
 
-# --------------------------------------------------------------------------- adapter
 
 
 def _now() -> str:
@@ -273,18 +264,15 @@ class UpstreamAdapter:
     name = "upstream"
 
     def __init__(self, gflow_bin: str | os.PathLike[str] | None = None, *, profile: str | None = None,
-                 registry: Any = None, recorder: TimingRecorder | NullRecorder | None = None,
-                 env: Mapping[str, str] | None = None, timeouts: Mapping[str, float] | None = None,
-                 extra_args: list[str] | None = None):
+                 registry: Any = None, env: Mapping[str, str] | None = None,
+                 timeouts: Mapping[str, float] | None = None, extra_args: list[str] | None = None):
         self.gflow_bin = str(gflow_bin or os.environ.get(GFLOW_BIN_ENV) or GFLOW_BIN)
         self.profile = profile
         self._registry = registry
-        self.recorder = recorder or NullRecorder()
         self.env = env
         self.timeouts = {**DEFAULT_TIMEOUT_S, **(timeouts or {})}
         self.extra_args = list(extra_args or [])  # e.g. ["--browser-visibility", "headed"]
 
-    # ------------------------------------------------------------------ helpers
 
     @property
     def registry(self) -> Any:
@@ -306,29 +294,6 @@ class UpstreamAdapter:
             return None
         return {**os.environ, **self.env}
 
-    def version(self) -> str | None:
-        out = _run([self.resolve_bin(), "--version"], timeout=30, env=self._env())
-        m = re.search(r"version\s+(\S+)", out["stdout"] + out["stderr"])
-        return m.group(1) if m else None
-
-    def credits(self, profile: str | None = None, *, job_id: str = "credits") -> dict[str, Any]:
-        """Balance read (`gflow credits user --json`); spends nothing."""
-        argv = [self.resolve_bin(), "credits", "user", "--json"]
-        if profile or self.profile:
-            argv += ["--profile", str(profile or self.profile)]
-        with self.recorder.span(job_id, "read", "credits", backend="upstream", op="credits") as extra:
-            out = _run(argv, timeout=self.timeouts["credits"], env=self._env())
-            payload = parse_json_output(out["stdout"]) or {}
-            extra["ok"] = out["exit_code"] == 0 and payload.get("credits") is not None
-        if out["exit_code"] != 0 or payload.get("credits") is None:
-            err = payload.get("error") if isinstance(payload.get("error"), dict) else {}
-            raise UpstreamError(_error_code(err) if err else "credits_unavailable",
-                                str(err.get("detail") or f"gflow credits exited {out['exit_code']}"),
-                                {"exit_code": out["exit_code"]})
-        return {"credits": int(payload["credits"]), "authenticated": payload.get("authenticated", True),
-                "profile": payload.get("profile"), "raw": payload}
-
-    # ------------------------------------------------------------------ GenerationPort
 
     def prepare(self, plan: RoutePlan, inputs: Mapping[str, Any]) -> dict[str, Any]:
         """Validate the shape against gflow 0.116 and build argv. Raises UpstreamError (not_sent)."""
@@ -447,7 +412,7 @@ class UpstreamAdapter:
             raise UpstreamError("unsupported_by_upstream", f"{mid} kind {kind!r}")
         for ent in inputs.get("reference_entities") or []:
             opts += ["--reference-entity", str(ent)]
-        project = inputs.get("project_id") or (plan.scope.project_id if plan.scope else None)
+        project = inputs.get("project_id")
         if project:
             opts += ["--project", str(project)]
         if inputs.get("out_file"):
@@ -466,7 +431,7 @@ class UpstreamAdapter:
         opts = ["--scale", scale]
         if inputs.get("out_dir"):
             opts += ["--out", str(inputs["out_dir"])]
-        project = inputs.get("project_id") or (plan.scope.project_id if plan.scope else None)
+        project = inputs.get("project_id")
         if project:
             opts += ["--project", str(project)]
         model = reg.models.get(plan.model_id or "", {})
@@ -500,15 +465,12 @@ class UpstreamAdapter:
         return [self.resolve_bin(), *prepared["subcommand"], *opts, "--json", "--", *prepared["positionals"]]
 
     def submit(self, prepared: Mapping[str, Any], *, max_credits: int, checkpoint: Path,
-               attempt_id: str | None = None, queued_at: float | None = None) -> dict[str, Any]:
+               attempt_id: str | None = None) -> dict[str, Any]:
         """Run gflow once. Persists `sending` to checkpoint before spawning; refuses a dirty checkpoint."""
         checkpoint = Path(checkpoint)
         job_id = str(prepared["job_id"])
         attempt_id = attempt_id or uuid.uuid4().hex[:12]
         op = str(prepared["op"])
-        span_fields = {"backend": "upstream", "model_id": prepared.get("model_id"), "op": op}
-        if queued_at is not None:
-            self.recorder.record(job_id, attempt_id, "queue_wait", time.time() - queued_at, **span_fields)
         if checkpoint.exists():
             prev = read_json(checkpoint)
             if prev.get("phase") not in (SubmitPhase.NOT_SENT.value, SubmitPhase.CANCELLED.value):
@@ -531,15 +493,11 @@ class UpstreamAdapter:
                                        "history": [SubmitPhase.SENDING.value], "job_id": job_id,
                                        "attempt_id": attempt_id, "argv": self._redacted(argv, prepared),
                                        "sending_at": _now()})
-        wall = time.time()
         try:
             out = _run(argv, timeout=self.timeouts.get(op, 1800.0), env=self._env())
         except OSError as exc:  # exec failed: the process never ran
             out = {"exit_code": None, "stdout": "", "stderr": str(exc), "timed_out": False, "elapsed_s": 0.0,
-                   "first_output_s": None, "spawn_error": str(exc)}
-        if out.get("first_output_s") is not None:
-            self.recorder.record(job_id, attempt_id, "process_start", out["first_output_s"], started_at=wall,
-                                 **span_fields)
+                   "spawn_error": str(exc)}
         if out.get("spawn_error"):
             fields = {"phase": SubmitPhase.NOT_SENT, "charged": "no", "next_action": "fix_input", "exit_code": None,
                       "error": ErrorEnvelope(code="spawn_failed", message=out["spawn_error"])}
@@ -553,12 +511,6 @@ class UpstreamAdapter:
                 history += [SubmitPhase.UNKNOWN, SubmitPhase.NOT_SENT]
             else:
                 history.append(phase)
-        ok = fields["phase"] == SubmitPhase.ACCEPTED and fields.get("error") is None
-        self.recorder.record(job_id, attempt_id, "submit", out["elapsed_s"] - (out.get("first_output_s") or 0.0),
-                             ok=ok, started_at=wall, exit_code=out["exit_code"], phase=str(fields["phase"]),
-                             includes="upload,attach,submit,result,download (inside gflow)", **span_fields)
-        self.recorder.record(job_id, attempt_id, "attempt_total", out["elapsed_s"], ok=ok, started_at=wall,
-                             **span_fields)
         if out["stderr"] and fields.get("error") is not None:
             fields["error"].details.setdefault("stderr_tail", out["stderr"][-2000:])
         receipt = SubmitReceipt(**base, **{k: v for k, v in fields.items() if k in SubmitReceipt.model_fields},
@@ -608,25 +560,17 @@ class UpstreamAdapter:
     def fetch(self, receipt: Mapping[str, Any], out_dir: Path, *, checkpoint: Path | None = None) -> list[Path]:
         """gflow already downloaded the artifact; verify it and copy it into out_dir."""
         out_dir = Path(out_dir)
-        job_id, attempt_id = str(receipt.get("job_id")), str(receipt.get("attempt_id"))
         if receipt.get("phase") not in (SubmitPhase.ACCEPTED.value, SubmitPhase.COMPLETED.value):
             raise UpstreamError("not_accepted", f"receipt phase {receipt.get('phase')} has nothing to fetch")
         paths: list[Path] = []
-        with self.recorder.span(job_id, attempt_id, "fetch", backend="upstream", model_id=receipt.get("model_id"),
-                                op=receipt.get("op")) as extra:
-            missing = [p for p in receipt.get("outputs") or [] if not Path(p).is_file()]
-            if missing or not receipt.get("outputs"):
-                extra["ok"] = False
-                extra["missing"] = missing
-            else:
-                out_dir.mkdir(parents=True, exist_ok=True)
-                for src in map(Path, receipt["outputs"]):
-                    dst = out_dir / src.name
-                    if src.resolve() != dst.resolve():
-                        atomic_copy_file(src, dst)
-                    paths.append(dst)
-                extra["files"] = len(paths)
-                extra["bytes"] = sum(p.stat().st_size for p in paths)
+        outputs = [Path(p) for p in receipt.get("outputs") or []]
+        if outputs and all(p.is_file() for p in outputs):
+            out_dir.mkdir(parents=True, exist_ok=True)
+            for src in outputs:
+                dst = out_dir / src.name
+                if src.resolve() != dst.resolve():
+                    atomic_copy_file(src, dst)
+                paths.append(dst)
         if not paths:
             raise UpstreamError("output_missing", "gflow reported outputs that are not on disk",
                                 {"outputs": receipt.get("outputs"), "media_ids": receipt.get("media_ids")})

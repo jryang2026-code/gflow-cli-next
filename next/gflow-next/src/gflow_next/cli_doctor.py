@@ -18,7 +18,7 @@ from typing import Any
 import click
 
 from .adapters.upstream import GFLOW_BIN, GFLOW_BIN_ENV, TESTED_GFLOW_VERSION
-from .observability import RUNS_DIR
+from .scheduler.state import RUNS_DIR
 
 EGO_BIN_ENV = "GFLOW_NEXT_EGO_BIN"
 CODEX_BIN_ENV = "GFLOW_NEXT_CODEX_BIN"

@@ -52,7 +52,7 @@ def test_compose_cli_repeatable_layer_paths_and_no_overwrite(tmp_path, art):
     bg, red, blue = art
     out = tmp_path / "out.png"
     args = [
-        "compose", "--bg", str(bg), "--layer", f"{red}@0.5,0.9,0.25", "--layer", f"{blue}@0.2,0.3,0.15",
+        "x", "compose", "--bg", str(bg), "--layer", f"{red}@0.5,0.9,0.25", "--layer", f"{blue}@0.2,0.3,0.15",
         "--out", str(out),
     ]
     result = CliRunner().invoke(main, args)

@@ -19,7 +19,7 @@ def test_doctor_reports_json(fake_gflow, tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(fake_gflow.bin_dir))
     monkeypatch.setenv("GFLOW_NEXT_RUNS_DIR", str(tmp_path / "runs"))
     monkeypatch.delenv("GFLOW_NEXT_GFLOW_BIN", raising=False)
-    res = CliRunner().invoke(main, ["doctor", "--library", str(tmp_path / "missing-lib")])
+    res = CliRunner().invoke(main, ["x", "doctor", "--library", str(tmp_path / "missing-lib")])
     report = json.loads(res.output)
     checks = {c["name"]: c for c in report["checks"]}
     assert checks["gflow"]["status"] == "ok" and checks["gflow"]["version"] == "0.116.0"
@@ -32,7 +32,7 @@ def test_doctor_missing_tools_and_version_drift(fake_gflow, tmp_path, monkeypatc
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     monkeypatch.setenv("GFLOW_NEXT_RUNS_DIR", str(tmp_path / "runs"))
     monkeypatch.delenv("GFLOW_NEXT_LIBRARY", raising=False)
-    res = CliRunner().invoke(main, ["doctor", "--gflow-bin", str(fake_gflow.path)],
+    res = CliRunner().invoke(main, ["x", "doctor", "--gflow-bin", str(fake_gflow.path)],
                              env={"FAKE_GFLOW_VERSION": "0.117.0"})
     checks = {c["name"]: c for c in json.loads(res.output)["checks"]}
     assert checks["gflow"]["status"] == "warn" and checks["gflow"]["version"] == "0.117.0"

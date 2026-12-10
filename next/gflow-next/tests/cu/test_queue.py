@@ -4,10 +4,9 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from gflow_next.adapters.computer_use import UiQueue, import_ui_result, launch_ui_task, publish_ui_task
+from gflow_next.adapters.computer_use import UiQueue, launch_ui_task
 from gflow_next.cli import main
 from gflow_next.contracts.lifecycle import SubmitPhase
-from gflow_next.contracts.ports import UiQueuePort
 from gflow_next.jsonio import atomic_write_json, sha256_file
 
 
@@ -54,12 +53,11 @@ def _artifact(file, root):
 
 
 def test_default_permission_and_idempotent_import(tmp_path, request_data):
-    path = publish_ui_task(request_data, root=tmp_path)
+    path = UiQueue(tmp_path, "run-01").publish(request_data)
     queue = UiQueue(tmp_path, "run-01")
-    assert isinstance(queue, UiQueuePort)
     assert path == tmp_path / ".gflow-next/runs/run-01/ui/task-01/request.json"
     assert queue.read_task("task-01").allowed_actions == ["inspect"]
-    assert publish_ui_task(request_data, root=tmp_path) == path
+    assert UiQueue(tmp_path, "run-01").publish(request_data) == path
     assert queue.collect("task-01") is None
     assert len(queue.inbox()) == 1
 
@@ -67,7 +65,7 @@ def test_default_permission_and_idempotent_import(tmp_path, request_data):
     screenshot.write_bytes(b"example evidence")
     result = _result(request_data, artifacts=[_artifact(screenshot, tmp_path)])
     atomic_write_json(path.with_name("result.json"), result)
-    first = import_ui_result("task-01", root=tmp_path, run_id="run-01")
+    first = UiQueue(tmp_path, "run-01").import_result("task-01")
     checkpoint = path.with_name("checkpoint.json")
     original_time = checkpoint.stat().st_mtime_ns
     assert queue.import_result("task-01") == first
@@ -234,7 +232,7 @@ pathlib.Path(target.name).replace(path.with_name("result.json"))
 def test_launch_requires_runtime_tools(tmp_path, request_data, active):
     task_file = tmp_path / "task.json"
     atomic_write_json(task_file, request_data)
-    args = ["cu", "--root", str(tmp_path), "run", str(task_file), "--codex", str(_fake_codex(tmp_path, active=active))]
+    args = ["x", "cu", "--root", str(tmp_path), "run", str(task_file), "--codex", str(_fake_codex(tmp_path, active=active))]
     run = CliRunner().invoke(main, args)
     assert run.exit_code == 0, run.output
     assert json.loads(run.output)["status"] == ("completed" if active else "pending")

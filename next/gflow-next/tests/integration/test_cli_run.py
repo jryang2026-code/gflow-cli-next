@@ -9,7 +9,6 @@ from click.testing import CliRunner
 
 from gflow_next import cli_run
 from gflow_next.cli import main
-from gflow_next.scheduler import RunStore
 
 from .conftest import PROJECT, Harness
 
@@ -25,62 +24,113 @@ def wired(harness: Harness, monkeypatch):
     return harness
 
 
-def base(h: Harness, *extra):
-    return ["run", "--episode", h.episode.path, "--library", h.library, "--shots", "s01-s05",
-            "--project", PROJECT, "--root", h.root, *extra]
+def test_episode_dry_run_touches_nothing(harness: Harness, monkeypatch):
+    h = harness
+    monkeypatch.setenv("GFLOW_NEXT_ROOT", str(h.root))
+    (h.root / "gflow-next.toml").write_text(f'project = "{PROJECT}"\n[series.ben]\nlibrary = "{h.library}"\n')
 
-
-def test_dry_run_touches_nothing(harness: Harness, monkeypatch):
     def boom(config, root):
         raise AssertionError("dry run must not build ports")
 
     monkeypatch.setattr(cli_run, "PORTS_FACTORY", boom)
-    r = invoke(*base(harness, "--tier", "final", "--max-credits", "100", "--dry-run", "--json"))
-    assert r.exit_code == 0, r.output
-    plan = json.loads(r.output)
+    result = invoke("final", "--episode", h.episode.dir, "--shots", "s01-s05",
+                    "--max-credits", "100", "--dry-run", "--json")
+    assert result.exit_code == 0, result.output
+    plan = json.loads(result.output)
     assert [row["shot"] for row in plan["shots"]] == ["s01", "s02", "s03", "s04", "s05"]
-    assert plan["credits_within_cap"] == 84  # 30 + 27 + 27; the 4th and 5th would exceed 100
-    assert [row["within_cap"] for row in plan["shots"]] == [True, True, True, False, False]
-    assert not (harness.root / ".gflow-next").exists()
+    assert plan["estimated_credits"] == 138
+    assert plan["credits_within_cap"] == 84
+    assert not (h.root / ".gflow-next").exists()
 
 
-def test_run_review_resume_status(wired: Harness):
+def test_episode_workflow_chooses_fixes_quotes_and_exports(wired: Harness, monkeypatch):
     h = wired
-    r = invoke(*base(h, "--tier", "draft", "--max-credits", "0", "--run-id", "d1"))
-    assert r.exit_code == 3, r.output  # waiting for review
-    assert "gflow-next review approve s02 s03 s04 s05 --run d1" in r.output
-    r = invoke("review", "contact-sheet", "--root", h.root)  # LATEST -> d1
-    assert r.output.strip().endswith("contact_sheet.png")
-    r = invoke("review", "approve", "s02", "s03", "s04", "--root", h.root)
-    assert r.exit_code == 0 and r.output.count("approved") == 3
-    r = invoke("review", "reject", "s05", "--note", "pail looks like a gift box", "--root", h.root)
-    assert "rejected s05" in r.output
-    r = invoke("resume", "d1", "--root", h.root, "--json")
-    out = json.loads(r.output)
-    assert r.exit_code == 3 and out["waiting_review"] == ["s05"]
-    assert [c["key"] for c in h.nb3.calls].count("s05-keyframe") == 2  # rejected take regenerated
-    invoke("review", "approve", "--all", "--root", h.root)
-    r = invoke("resume", "--root", h.root)
-    assert r.exit_code == 0, r.output
-    r = invoke("status", "d1", "--root", h.root, "--json")
-    status = json.loads(r.output)
-    assert status["status"] == "done" and set(status["shots"].values()) == {"done"}
-    assert status["steps"]["s02"]["video"]["model_id"] == "flow_veo_3_1_lite_lp"
-    r = invoke("status", "--root", h.root)
-    assert "run d1: done" in r.output
+    from gflow_next.assets.cards import CardLibrary, FlowBinding
+    from gflow_next.jsonio import read_json
+
+    lib = CardLibrary.load(h.library)
+    lib.characters["ben"].flow_binding = FlowBinding(project_id=PROJECT, entity_id="remote-ben",
+                                                      entity_kind="character", state="bound")
+    lib.save()
+    monkeypatch.setenv("GFLOW_NEXT_ROOT", str(h.root))
+    (h.root / "gflow-next.toml").write_text(f'project = "{PROJECT}"\n[series.ben]\nlibrary = "{h.library}"\n')
+    assert invoke("init", h.episode.dir).exit_code == 0
+    args = ("--shots", "s02")
+    draft = invoke("draft", *args)
+    assert draft.exit_code == 3, draft.output
+    call = h.nb3.calls[-1]
+    assert (call["count"], call["resolution"], call["aspect"], call["thinking"]) == (2, "2K", "16:9", "high")
+    assert call["character_refs"] == [{"id": "remote-ben", "name": lib.characters["ben"].name}]
+    assert len(list((h.episode.dir / "takes" / "s02").glob("*_kf_*.jpg"))) == 2
+
+    fixed = invoke("review", "fix", "s02", "--take", "t02", "--recolor", "hat", "#5B78DC")
+    assert fixed.exit_code == 0 and "_fix_t01.jpg" in fixed.output, fixed.output
+    assert h.nb3.edit_calls[-1]["action"] == "recolor"
+    assert h.nb3.edit_calls[-1]["color"] == "#5B78DC"
+    assert invoke("review", "reject", "s02", "--take", "t01").exit_code == 1  # kf and fix share t01
+    assert invoke("review", "approve", "s02").exit_code == 0
+    draft = invoke("draft", *args, "--count", 3)
+    assert draft.exit_code == 0, draft.output
+    assert h.nb3.video_calls[-1]["count"] == 3 and "_fix_t01.jpg" in str(h.nb3.video_calls[-1]["start"])
+    assert invoke("review", "approve", "s02", "--stage", "vd", "--take", "t02").exit_code == 0
+
+    rejected = invoke("final", *args, "--max-credits", "32")
+    assert rejected.exit_code == 2 and "budget" in rejected.output and not h.generation.submits, rejected.output
+    result = invoke("final", *args, "--max-credits", "40")
+    assert result.exit_code == 0, result.output
+    assert h.generation.submits[-1]["max_credits"] == h.nb3.omni_quote
+    assert h.nb3.video_calls[-1]["quote_only"] and h.nb3.video_calls[-1]["duration"] == 9
+    record = read_json(h.episode.dir / "approved.json")["s02"]
+    assert "_fix_" in record["kf"]["take"] and "_vf_" in record["vf"]["take"]
+    assert invoke("export").exit_code == 0
+    assert (h.episode.dir / "work/keyframes/s02.jpg").is_file()
+    assert (h.episode.dir / "work/clips/s02.mp4").is_file()
 
 
-def test_manual_reconcile_releases_held_credits(wired: Harness):
+@pytest.mark.parametrize("mode", ["frames", "r2v"])
+def test_episode_draft_video_modes(wired: Harness, monkeypatch, mode: str):
+    from gflow_next.assets.cards import CardLibrary, FlowBinding
+    from gflow_next.jsonio import sha256_file
+
     h = wired
-    invoke(*base(h, "--tier", "draft", "--max-credits", "0", "--run-id", "d1"))
-    invoke("review", "approve", "--all", "--run", "d1", "--root", h.root)
-    invoke("resume", "d1", "--root", h.root)
-    h.generation.behaviors["s02-video"] = ["unknown"]
-    r = invoke(*base(h, "--tier", "final", "--max-credits", "200", "--run-id", "f1", "--reuse-from", "d1"))
-    assert r.exit_code == 2 and "unknown outcome: s02:video" in r.output
-    r = invoke("reconcile", "f1", "s02", "video", "--not-sent", "--root", h.root)
-    assert r.exit_code == 0, r.output
-    assert RunStore(h.root, "f1").step("s02", "video").status == "pending"
-    r = invoke("resume", "f1", "--root", h.root, "--json")
-    assert r.exit_code == 0, r.output
-    assert json.loads(r.output)["ledger"]["confirmed"] == 138
+    monkeypatch.setenv("GFLOW_NEXT_ROOT", str(h.root))
+    (h.root / "gflow-next.toml").write_text(f'project = "{PROJECT}"\n[series.ben]\nlibrary = "{h.library}"\n')
+    lib = CardLibrary.load(h.library)
+    shot = lib.episode_shots(h.episode.episode_id)["s02"]
+    shot.video.mode = mode
+    if mode == "frames":
+        end = h.episode.dir / next(iter(h.episode.refs.values()))
+        shot.video.end_frame = str(end)
+    else:
+        lib.characters["ben"].flow_binding = FlowBinding(project_id=PROJECT, entity_id="remote-ben",
+                                                          entity_kind="character")
+    lib.save()
+    assert invoke("init", h.episode.dir).exit_code == 0
+    assert invoke("draft", "--shots", "s02").exit_code == 3
+    assert invoke("review", "approve", "s02", "--take", "t02").exit_code == 0
+    result = invoke("draft", "--shots", "s02")
+    assert result.exit_code == 0, result.output
+    options = h.nb3.video_calls[-1]
+    if mode == "frames":
+        assert sha256_file(options["end"]) == sha256_file(end)
+    else:
+        assert options["mode"] == "ingredients"
+        assert options["duration"] == 8
+        assert options["character_refs"][0]["id"] == "remote-ben"
+        assert len(options["character_refs"]) + len(options["image_refs"]) <= 3
+
+
+@pytest.mark.parametrize(("behavior", "upstream_attempts"), [("unknown", 0), ("not_sent", 1), ("abnormal", 0)])
+def test_episode_keyframe_fallback_needs_safe_evidence(wired, monkeypatch, behavior, upstream_attempts):
+    h = wired
+    monkeypatch.setenv("GFLOW_NEXT_ROOT", str(h.root))
+    (h.root / "gflow-next.toml").write_text(f'project = "{PROJECT}"\n[series.ben]\nlibrary = "{h.library}"\n')
+    h.nb3.behaviors["s02-keyframe"] = [behavior]
+    assert invoke("init", h.episode.dir).exit_code == 0
+    result = invoke("draft", "--shots", "s02")
+    assert result.exit_code == (3 if upstream_attempts else 2), result.output
+    assert len(h.generation.submits) == upstream_attempts
+    if behavior == "unknown":
+        result = invoke("draft", "--shots", "s02")
+        assert result.exit_code == 2 and "unknown outcome" in result.output
+        assert len(h.nb3.calls) == 1 and not h.generation.submits

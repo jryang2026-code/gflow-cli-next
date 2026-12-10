@@ -146,12 +146,15 @@ class EgoFlowProject:
         output: Path,
         *,
         start: MediaInput,
-        end: MediaInput,
+        end: MediaInput | None = None,
         swap: bool = False,
         **options: Any,
     ) -> dict[str, Any]:
-        """Prepare or generate a video from two project images or local paths."""
-        return self._video(project_id, prompt, output, mode="frames", image_refs=(start, end), swap=swap, **options)
+        """Prepare or generate a video with a start frame and optional end frame."""
+        if swap and end is None:
+            raise ValueError("Swapping requires two frames.")
+        images = (start, end) if end is not None else (start,)
+        return self._video(project_id, prompt, output, mode="frames", image_refs=images, swap=swap, **options)
 
     def video_ingredients(
         self,
@@ -190,10 +193,13 @@ class EgoFlowProject:
         quote_screenshot: Path | None = None,
         swap: bool = False,
     ) -> dict[str, Any]:
-        if not prompt.strip() or aspect not in {"16:9", "9:16"} or duration not in {4, 6, 8}:
-            raise ValueError("Expected a prompt, a video aspect and a duration of 4, 6 or 8 seconds.")
         if model not in VIDEO_MODELS:
             raise ValueError("Unknown Flow video model.")
+        durations = range(3, 16) if model == "omni" else {4, 6, 8}
+        if not prompt.strip() or aspect not in {"16:9", "9:16"} or duration not in durations:
+            raise ValueError("Expected a prompt, supported video aspect and duration for this model.")
+        if model == "lp" and mode == "ingredients" and duration != 8 and not quote_only:
+            raise ValueError("LP ingredients generation requires 8 seconds.")
         if resolution not in ({"360p", "720p"} if model == "omni" else {"720p"}):
             raise ValueError("Unsupported resolution for this video model.")
         if not quote_only and model != "lp":
@@ -244,6 +250,18 @@ class EgoFlowProject:
             return _generation_receipt(self._call(
                 "tool_quote", project_id, tool=tool, quote_screenshot=_screenshot_path(screenshot),
             ))
+
+    def clear_pending(self, project_id: str, checkpoint: Path) -> None:
+        """Clear only the journal entry explicitly resolved by the operator."""
+        gate = self.state_dir / "submissions.json"
+        with local_lock(self.lane):
+            if not gate.is_file():
+                return
+            ledger = read_json(gate)
+            state = ledger.get(project_id, {})
+            if state.get("pending") == str(checkpoint.resolve()):
+                del state["pending"]
+                atomic_write_json(gate, ledger)
 
     def _media_reference(self, project_id: str, source: MediaInput) -> dict[str, Any]:
         if isinstance(source, str):

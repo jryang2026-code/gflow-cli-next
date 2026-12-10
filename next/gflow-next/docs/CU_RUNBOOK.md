@@ -7,10 +7,10 @@
 选择运行批次时，在子命令之前使用 `cu --run-id <run_id>`。
 
 ```sh
-gflow-next cu run task.json
-gflow-next cu --run-id example-run inbox
-gflow-next cu --run-id example-run show ui-s09-01
-gflow-next cu --run-id example-run import ui-s09-01
+gflow-next x cu run task.json
+gflow-next x cu --run-id example-run inbox
+gflow-next x cu --run-id example-run show ui-s09-01
+gflow-next x cu --run-id example-run import ui-s09-01
 ```
 
 `run` 发布任务并检查 Codex 运行时的 computer-use 工具。如果运行时缺少
@@ -29,7 +29,7 @@ gflow-next cu --run-id example-run import ui-s09-01
    先查重。若无法确认前一次写入的结果，停止写入并交给人工对账。
 3. 提交生成须由 `intent=execute`、`phase=not_sent`、`submit` 权限、
    `max_submits=1` 和显式 `max_credits` 同时授权。确认当前报价已知且在上限内。
-   在点击前运行 `gflow-next cu --run-id <run_id> sending <task_id> --quote-credits <quote>`。
+   在点击前运行 `gflow-next x cu --run-id <run_id> sending <task_id> --quote-credits <quote>`。
    命令成功后只点击一次。报价缺失、越限或检查点写入失败时停止。
 4. 遇到验证码、二次认证、登录或条款确认，按工具规程将控制权交还用户并写
    `needs_user`。在 `sending` 之后无法证实是否提交时写 `phase=unknown` 并

@@ -1,0 +1,53 @@
+{
+  "phase": "completed",
+  "credits": 0,
+  "media_id": "9cb92007-0f14-416e-9eaf-4988add7272e",
+  "status": "ok",
+  "space_id": 10,
+  "page_label": "p1",
+  "source_media_id": "27714a08-cc7d-4f69-8049-e3d71d2c1268",
+  "action": "recolor",
+  "model": "Nano Banana 3",
+  "settings": [
+    "2K",
+    "中"
+  ],
+  "submit_enabled": true,
+  "media_ids": [
+    "9cb92007-0f14-416e-9eaf-4988add7272e"
+  ],
+  "media_id_kind": "history_asset",
+  "output": "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh010_fix_t03.jpg",
+  "outputs": [
+    "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh010_fix_t03.jpg"
+  ],
+  "count": 1,
+  "timings_s": {
+    "project_ready": 3.101,
+    "attach": 1.46,
+    "quote": 0.222,
+    "result": 28.623,
+    "download": 6.425,
+    "upload": 0
+  },
+  "upload_cache_hits": 0,
+  "artifacts": [
+    {
+      "path": "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh010_fix_t03.jpg",
+      "media_id": "9cb92007-0f14-416e-9eaf-4988add7272e",
+      "sha256": "7434a80dcc8d291f6a6231ae4591bdd833da79c8d1ed1a214686070f5086bc7f",
+      "image": {
+        "codec_name": "mjpeg",
+        "width": 2048,
+        "height": 2048,
+        "pix_fmt": "yuvj420p"
+      }
+    }
+  ],
+  "image": {
+    "codec_name": "mjpeg",
+    "width": 2048,
+    "height": 2048,
+    "pix_fmt": "yuvj420p"
+  }
+}

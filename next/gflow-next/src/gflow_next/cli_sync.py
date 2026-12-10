@@ -10,8 +10,8 @@ import click
 
 from .adapters.ego.flow import EgoFlowProject, FlowOperationError
 from .assets.sync import synchronize
-from .cli_ego import ego, emit, lane_root_option
-from .scheduler.lane import LanePaused, acquire_lane
+from .cli_ego import emit, lane_root_option
+from .scheduler.lane import LanePaused, acquire_lane, looks_abnormal
 
 
 @click.group()
@@ -57,19 +57,20 @@ def _run(direction: Literal["plan", "push", "pull"], library: Path, project: str
             result = synchronize(EgoFlowProject(), library, project_id, direction, enable_style=enable_style)
         else:
             # Uploads and entity saves hold the account's Flow lane exclusively (no submit spacing).
-            with acquire_lane(lane_root).write():
-                result = synchronize(EgoFlowProject(), library, project_id, direction, enable_style=enable_style)
+            lane = acquire_lane(lane_root)
+            with lane.write(wait_for_backoff=True):
+                try:
+                    result = synchronize(EgoFlowProject(), library, project_id, direction, enable_style=enable_style)
+                except FlowOperationError as exc:
+                    if looks_abnormal(exc.receipt):
+                        lane.report(True)
+                    raise
         emit(result)
         if any(entry["action"] == "conflict" for entry in result["entries"]):
             raise click.exceptions.Exit(2)
     except LanePaused as exc:
-        raise click.ClickException(f"{exc}; run `gflow-next resume --unpause` after checking the account.") from exc
+        raise click.ClickException(f"{exc}; run `gflow-next x resume --unpause` after checking the account.") from exc
     except FlowOperationError as exc:
         emit(exc.receipt)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise click.ClickException(str(exc)) from exc
-
-
-def register_flow_commands(main: click.Group) -> None:
-    main.add_command(ego)
-    main.add_command(sync)

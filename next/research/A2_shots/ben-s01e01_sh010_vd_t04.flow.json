@@ -1,0 +1,58 @@
+{
+  "phase": "completed",
+  "credits": 0,
+  "media_id": "01728f04-c240-4205-8744-28e42341c821",
+  "status": "ok",
+  "space_id": 10,
+  "page_label": "p1",
+  "frame_media_ids": [
+    "13a472ad-dff6-4d42-ae50-7fdf3fa7d8d9",
+    "befdeaeb-96d7-45e8-8ee7-0ba7d8032c84"
+  ],
+  "model": "Veo 3.1 - Lite [Lower Priority]",
+  "settings": [
+    "videocam\n视频",
+    "crop_free\n帧",
+    "crop_16_9\n16:9",
+    "4 秒",
+    "x1"
+  ],
+  "submit_enabled": true,
+  "media_ids": [
+    "01728f04-c240-4205-8744-28e42341c821"
+  ],
+  "output": "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh010_vd_t04.mp4",
+  "outputs": [
+    "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh010_vd_t04.mp4"
+  ],
+  "count": 1,
+  "timings_s": {
+    "project_ready": 14.81,
+    "attach": 2.122,
+    "quote": 0.28,
+    "submit_ack": 0.004,
+    "result": 54.241,
+    "download": 11.553,
+    "upload": 0.0
+  },
+  "upload_cache_hits": 1,
+  "artifacts": [
+    {
+      "path": "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh010_vd_t04.mp4",
+      "media_id": "01728f04-c240-4205-8744-28e42341c821",
+      "sha256": "4102cb577aeabbcd7d47079c1be00c385dc8fe2242da6e49c15fc491d5813908",
+      "video": {
+        "codec_name": "h264",
+        "width": 1280,
+        "height": 720,
+        "duration": "3.916667"
+      }
+    }
+  ],
+  "video": {
+    "codec_name": "h264",
+    "width": 1280,
+    "height": 720,
+    "duration": "3.916667"
+  }
+}

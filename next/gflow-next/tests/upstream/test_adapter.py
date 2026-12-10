@@ -13,9 +13,8 @@ from gflow_next.adapters.upstream import (
 )
 from gflow_next.contracts.common import Cost
 from gflow_next.contracts.jobs import RoutePlan, RouteSettings
-from gflow_next.contracts.lifecycle import SubmitPhase, may_reschedule
+from gflow_next.contracts.lifecycle import SubmitPhase
 from gflow_next.contracts.ports import GenerationPort
-from gflow_next.observability import TimingRecorder, load_rows
 from gflow_next.routing import load_registry
 
 REG = load_registry()
@@ -30,10 +29,9 @@ def plan(model_id="flow_omni_1_2_flash", mode="i2v", duration=9, resolution="720
 
 
 @pytest.fixture
-def adapter(fake_gflow, tmp_path):
+def adapter(fake_gflow):
     def make(mode="ok", **kw):
-        rec = TimingRecorder(tmp_path / "runs" / "r1")
-        return UpstreamAdapter(fake_gflow.path, env=fake_gflow.env(mode), registry=REG, recorder=rec, **kw)
+        return UpstreamAdapter(fake_gflow.path, env=fake_gflow.env(mode), registry=REG, **kw)
     return make
 
 
@@ -67,8 +65,6 @@ def test_video_i2v_argv_and_success(adapter, fake_gflow, tmp_path):
     files = a.fetch(receipt, tmp_path / "final", checkpoint=ck)
     assert files[0].read_bytes() == b"fake mp4"
     assert json.loads(ck.read_text())["phase"] == "completed"
-    stages = {row["stage"] for row in load_rows(tmp_path / "runs" / "r1")}
-    assert {"process_start", "submit", "attempt_total", "fetch"} <= stages
 
 
 def test_veo_lite_omits_resolution(adapter, fake_gflow, tmp_path):
@@ -103,7 +99,6 @@ def test_upscale_and_credits(adapter, fake_gflow, tmp_path):
     r = a.submit(prep, max_credits=0, checkpoint=tmp_path / "ck.json")
     assert fake_gflow.calls()[-1][:2] == ["video", "upscale"] and r["phase"] == "accepted"
     assert r["outputs"][0].endswith("vid-1_1080p.mp4")
-    assert a.credits()["credits"] == 23952
     # 4K costs 50: refused locally when the cap is lower, nothing spawned
     n = len(fake_gflow.calls())
     four_k = up.model_copy(update={"settings": RouteSettings(resolution="4k", mode="upscale")})
@@ -118,7 +113,6 @@ def test_credit_cap_exceeded_is_not_sent(adapter, tmp_path):
                  checkpoint=tmp_path / "ck.json")
     assert r["phase"] == "not_sent" and r["charged"] == "no" and r["exit_code"] == 45
     assert r["error"]["code"] == "credit_cap_exceeded" and r["quoted_credits"] == 30
-    assert may_reschedule(r["phase"])
     assert json.loads((tmp_path / "ck.json").read_text())["history"] == ["sending", "unknown", "not_sent"]
 
 
@@ -139,7 +133,6 @@ def test_send_unknown_requires_reconcile(adapter, tmp_path):
     r = a.submit(prep, max_credits=30, checkpoint=ck)
     assert r["phase"] == "unknown" and r["charged"] == "maybe" and r["next_action"] == "reconcile"
     assert r["error"]["code"] == "transport_timeout" and "stderr_tail" in r["error"]["details"]
-    assert not may_reschedule(r["phase"])
     with pytest.raises(UpstreamError) as exc:
         a.submit(prep, max_credits=30, checkpoint=ck)
     assert exc.value.code == "needs_reconcile"

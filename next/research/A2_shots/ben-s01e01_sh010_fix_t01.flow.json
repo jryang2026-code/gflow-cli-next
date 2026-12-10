@@ -1,0 +1,39 @@
+{
+  "project_id": "65e4c83f-d4ab-432c-b2c5-c53ea5408199",
+  "phase": "completed",
+  "credits": 0,
+  "media_id": "c3a57fa9-cc50-42f5-a982-293b287b7a23",
+  "status": "ok",
+  "space_id": 10,
+  "page_label": "p1",
+  "source_media_id": "27714a08-cc7d-4f69-8049-e3d71d2c1268",
+  "action": "remove",
+  "settings": [
+    "2K",
+    "中"
+  ],
+  "timings_s": {
+    "project_ready": 6.888,
+    "attach": 0.424,
+    "quote": 0.226,
+    "result": 180.639,
+    "upload": 0
+  },
+  "upload_cache_hits": 0,
+  "media_id_kind": "history_asset",
+  "credit_confirmation": 0,
+  "artifacts": [
+    {
+      "path": "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh010_fix_t01.jpg",
+      "media_id": "c3a57fa9-cc50-42f5-a982-293b287b7a23",
+      "sha256": "7deb534235670371d138e796fe3dce295f0fd86467598d1bdde83698e951f149",
+      "image": {
+        "codec_name": "mjpeg",
+        "width": 2048,
+        "height": 2048,
+        "pix_fmt": "yuvj420p"
+      }
+    }
+  ],
+  "reconciliation": "native_history_original_download"
+}

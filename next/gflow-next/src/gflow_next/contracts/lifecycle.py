@@ -36,16 +36,7 @@ class IllegalTransition(ValueError):
     pass
 
 
-def can_transition(src: SubmitPhase | str, dst: SubmitPhase | str) -> bool:
-    return SubmitPhase(dst) in _ALLOWED[SubmitPhase(src)]
-
-
 def check_transition(src: SubmitPhase | str, dst: SubmitPhase | str) -> SubmitPhase:
-    if not can_transition(src, dst):
+    if SubmitPhase(dst) not in _ALLOWED[SubmitPhase(src)]:
         raise IllegalTransition(f"submit phase {src!s} -> {dst!s} is not allowed")
     return SubmitPhase(dst)
-
-
-def may_reschedule(phase: SubmitPhase | str) -> bool:
-    """True only when nothing can have been sent (safe to submit again)."""
-    return SubmitPhase(phase) in {SubmitPhase.NOT_SENT, SubmitPhase.CANCELLED}

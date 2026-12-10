@@ -17,7 +17,6 @@ from gflow_next.cli import main
 from gflow_next.contracts.ui import UiArtifact, UiEffect, UiResult
 from gflow_next.jsonio import atomic_write_json, read_json, sha256_file
 from gflow_next.prompts.compiler import CompileOptions, Compiler
-from gflow_next.routing import RoutingPolicy, load_registry, plan_episode
 from gflow_next.scheduler import EpisodeRunner, FlowLane, LanePaused, RunStore, dry_run, preview_shot
 from gflow_next.scheduler.locks import LockBusy, exclusive_or_fail
 
@@ -33,7 +32,7 @@ def cli(*args):
 
 
 def final(h: Harness, run_id: str = "f", **kw):
-    return h.config(run_id, "final", max_credits=kw.pop("max_credits", 200), reuse_from="d", **kw)
+    return h.config(run_id, "final", max_credits=kw.pop("max_credits", 200), **kw)
 
 
 def draft_approved(h: Harness) -> None:
@@ -50,14 +49,14 @@ def make_layered(h: Harness, sid: str) -> None:
 # ------------------------------------------------------------------------------------------------ critical
 
 
-def test_C1_reject_after_reuse_from_regenerates_instead_of_reviving(harness: Harness):
+def test_C1_reject_after_reuse_regenerates_instead_of_reviving(harness: Harness):
     h = harness
     draft_approved(h)
     r = h.run(final(h))
     assert r.status == "done"
     rejected = RunStore(h.root, "f").step("s02", "keyframe").sha256
     nb3_before = [c["key"] for c in h.nb3.calls].count("s02-keyframe")
-    out = cli("review", "reject", "s02", "--run", "f", "--root", h.root, "--note", "wrong hat")
+    out = cli("review", "--run", "f", "--root", h.root, "reject", "s02", "--note", "wrong hat")
     assert out.exit_code == 0, out.output
     r = h.run(final(h))  # resume: run.json still says --reuse-from d
     st = RunStore(h.root, "f").step("s02", "keyframe")
@@ -77,7 +76,7 @@ def test_C2_unusual_activity_is_held_never_resubmitted_automatically(harness: Ha
     assert st.data["abnormal_hold"] and st.ui_task_id  # CU reconcile task published
     r = h.run(final(h))  # resume does not resubmit on the strength of the checkpoint alone
     assert len([v for v in h.generation.video_submits() if v["job_id"] == "s03-video" and v["max_credits"]]) == 1
-    out = cli("reconcile", "f", "s03", "video", "--not-sent", "--root", h.root)
+    out = cli("x", "reconcile", "f", "s03", "video", "--not-sent", "--root", h.root)
     assert out.exit_code == 0, out.output
     r = h.run(final(h))
     assert r.status == "done" and r.ledger["confirmed"] == 138
@@ -226,7 +225,7 @@ def test_I3_accepted_without_artifact_stays_correctable(harness: Harness):
     assert read_json(RunStore(h.root, "f").dir / "ledger.json")["entries"][key]["state"] == "unknown"
     take = h.root / "take.mp4"
     take.write_bytes(b"found it")
-    out = cli("reconcile", "f", "s03", "video", "--artifact", take, "--credits", "0", "--media-id", "m-1",
+    out = cli("x", "reconcile", "f", "s03", "video", "--artifact", take, "--credits", "0", "--media-id", "m-1",
               "--root", h.root)
     assert out.exit_code == 0, out.output
     entry = read_json(RunStore(h.root, "f").dir / "ledger.json")["entries"][key]
@@ -302,7 +301,7 @@ def test_I6_gptimage_redo_never_collides_with_the_first_take(harness: Harness):
     make_layered(h, "s04")
     h.nb3.behaviors["s04-keyframe-ben"] = ["not_sent", "not_sent"]
     h.run(h.config("d", shots=["s04"]))
-    out = cli("review", "reject", "s04", "--run", "d", "--root", h.root)
+    out = cli("review", "--run", "d", "--root", h.root, "reject", "s04")
     assert out.exit_code == 0, out.output
     h.run(h.config("d", shots=["s04"]))
     st = RunStore(h.root, "d").step("s04", "keyframe")
@@ -338,9 +337,8 @@ def test_I10_dry_run_checks_layered_shots(harness: Harness):
 
 def test_I10_plan_lints_the_retimed_draft_prompt(harness: Harness):
     lib = CardLibrary.load(harness.library)
-    plan = plan_episode(EP, lib.shots[EP], lib, load_registry(), RoutingPolicy(quality="draft"))
-    l47 = [e.job.job_id for e in plan.entries if e.prompt and any("L47" in x for x in e.prompt.lint_errors)]
-    assert l47 == []
+    plan = dry_run(harness.root, harness.config("dry", shots=[shot.id for shot in lib.shots[EP]]))
+    assert not any("L47" in error for row in plan["shots"] for error in row["blocked"])
 
 
 # ------------------------------------------------------------------------------------------------ nits
@@ -356,5 +354,5 @@ def test_N1_static_prop_without_position_reads_in_its_place(harness: Harness):
 def test_N4_reconcile_unknown_shot_is_a_clean_error(harness: Harness):
     h = harness
     h.run(h.config("d"))
-    out = cli("reconcile", "d", "s99", "video", "--not-sent", "--root", h.root)
+    out = cli("x", "reconcile", "d", "s99", "video", "--not-sent", "--root", h.root)
     assert out.exit_code == 1 and "no shot s99" in out.output and not isinstance(out.exception, KeyError)
