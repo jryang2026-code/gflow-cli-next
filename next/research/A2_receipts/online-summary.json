@@ -1,0 +1,10 @@
+{
+  "generation_dispatches": 7,
+  "lane_entries": 10,
+  "unusual_activity_events": 1,
+  "configured_interval_s": 60,
+  "configured_backoff_s": 300,
+  "credits_before": 23952,
+  "credits_after": 23952,
+  "task_space_closed": true
+}

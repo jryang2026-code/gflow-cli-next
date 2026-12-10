@@ -1,0 +1,54 @@
+{
+  "project_id": "65e4c83f-d4ab-432c-b2c5-c53ea5408199",
+  "phase": "completed",
+  "credits": 0,
+  "media_id": "8a36dc11-0575-4d34-9202-fefb50463c96",
+  "space_id": 10,
+  "page_label": "p1",
+  "settings": [
+    "videocam\n视频",
+    "chrome_extension\n素材",
+    "crop_16_9\n16:9",
+    "8 秒",
+    "x1"
+  ],
+  "media_ids": [
+    "8a36dc11-0575-4d34-9202-fefb50463c96"
+  ],
+  "status": "ok",
+  "timings_s": {
+    "project_ready": 10.672,
+    "attach": 1.171,
+    "quote": 0.271,
+    "submit_ack": 0.002,
+    "result": 62.308,
+    "download": 8.124,
+    "upload": 0.0
+  },
+  "upload_cache_hits": 1,
+  "output": "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh010_vd_t03.mp4",
+  "outputs": [
+    "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh010_vd_t03.mp4"
+  ],
+  "artifacts": [
+    {
+      "path": "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh010_vd_t03.mp4",
+      "media_id": "8a36dc11-0575-4d34-9202-fefb50463c96",
+      "sha256": "280796f47b81e9e3da4e70f4c2704e4012dc79dbe5db355b291c73aba71090e2",
+      "video": {
+        "codec_name": "h264",
+        "width": 1280,
+        "height": 720,
+        "duration": "7.916667"
+      }
+    }
+  ],
+  "video": {
+    "codec_name": "h264",
+    "width": 1280,
+    "height": 720,
+    "duration": "7.916667"
+  },
+  "count": 1,
+  "reconciliation": "video_720p_original_download"
+}

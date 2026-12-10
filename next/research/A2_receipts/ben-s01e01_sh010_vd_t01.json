@@ -1,0 +1,32 @@
+{
+  "phase": "unknown",
+  "credits": 0,
+  "media_id": null,
+  "status": "error",
+  "space_id": 10,
+  "page_label": "p1",
+  "frame_media_ids": [
+    "13a472ad-dff6-4d42-ae50-7fdf3fa7d8d9",
+    "befdeaeb-96d7-45e8-8ee7-0ba7d8032c84"
+  ],
+  "settings": [
+    "videocam\n视频",
+    "crop_free\n帧",
+    "crop_16_9\n16:9",
+    "4 秒",
+    "x1"
+  ],
+  "abnormal_activity": true,
+  "code": "unusual_activity",
+  "message": "Flow reported unusual activity.",
+  "timings_s": {
+    "project_ready": 14.808,
+    "attach": 1.798,
+    "quote": 0.291,
+    "submit_ack": null,
+    "result": 1.012,
+    "upload": 0.0
+  },
+  "upload_cache_hits": 1,
+  "probe_duration_s": 18.173
+}

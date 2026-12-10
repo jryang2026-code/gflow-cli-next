@@ -1,0 +1,32 @@
+{
+  "phase": "accepted",
+  "credits": 0,
+  "media_id": "8a36dc11-0575-4d34-9202-fefb50463c96",
+  "status": "error",
+  "space_id": 10,
+  "page_label": "p1",
+  "settings": [
+    "videocam\n视频",
+    "chrome_extension\n素材",
+    "crop_16_9\n16:9",
+    "8 秒",
+    "x1"
+  ],
+  "media_ids": [
+    "8a36dc11-0575-4d34-9202-fefb50463c96"
+  ],
+  "code": "ego_action",
+  "message": "Flow did not reach the expected UI state.",
+  "detail": "page.waitForFunction timed out after 8000ms on page p1; last URL was \"https://flow.google.com/project/65e4c83f-d4ab-432c-b2c5-c53ea5408199/edit/8a36dc11-0575-4d34-9202-fefb50463c96\"; last title was \"Google Flow - gflow-next-recon\".",
+  "timings_s": {
+    "project_ready": 10.672,
+    "attach": 1.171,
+    "quote": 0.271,
+    "submit_ack": 0.002,
+    "result": 62.308,
+    "download": 8.124,
+    "upload": 0.0
+  },
+  "upload_cache_hits": 1,
+  "probe_duration_s": 82.834
+}

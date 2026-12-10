@@ -1,0 +1,25 @@
+{
+  "phase": "not_sent",
+  "credits": 0,
+  "media_id": null,
+  "status": "error",
+  "space_id": 10,
+  "page_label": "p1",
+  "settings": [
+    "videocam\n视频",
+    "chrome_extension\n素材",
+    "crop_16_9\n16:9",
+    "4 秒",
+    "x1"
+  ],
+  "code": "submit_disabled",
+  "message": "Flow did not enable the generation control.",
+  "timings_s": {
+    "project_ready": 4.529,
+    "attach": 1.162,
+    "quote": 0.265,
+    "upload": 0.0
+  },
+  "upload_cache_hits": 1,
+  "probe_duration_s": 6.115
+}

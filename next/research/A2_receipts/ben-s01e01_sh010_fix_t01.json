@@ -1,0 +1,25 @@
+{
+  "phase": "unknown",
+  "credits": 0,
+  "media_id": null,
+  "status": "error",
+  "space_id": 10,
+  "page_label": "p1",
+  "source_media_id": "27714a08-cc7d-4f69-8049-e3d71d2c1268",
+  "action": "remove",
+  "settings": [
+    "2K",
+    "中"
+  ],
+  "code": "result_timeout",
+  "message": "Flow did not expose the edited image ID.",
+  "timings_s": {
+    "project_ready": 6.888,
+    "attach": 0.424,
+    "quote": 0.226,
+    "result": 180.639,
+    "upload": 0
+  },
+  "upload_cache_hits": 0,
+  "probe_duration_s": 188.547
+}

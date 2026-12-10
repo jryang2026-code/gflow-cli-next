@@ -1,0 +1,30 @@
+{
+  "phase": "not_sent",
+  "credits": 36,
+  "media_id": null,
+  "status": "ok",
+  "space_id": 10,
+  "page_label": "p1",
+  "frame_media_ids": [
+    "13a472ad-dff6-4d42-ae50-7fdf3fa7d8d9",
+    "befdeaeb-96d7-45e8-8ee7-0ba7d8032c84"
+  ],
+  "model": "Omni 1.2 Flash",
+  "settings": [
+    "videocam\n视频",
+    "crop_free\n帧",
+    "crop_16_9\n16:9",
+    "720p",
+    "x1"
+  ],
+  "submit_enabled": true,
+  "submit_disabled_reason": null,
+  "timings_s": {
+    "project_ready": 14.234,
+    "attach": 2.349,
+    "quote": 0.28,
+    "upload": 0.0
+  },
+  "upload_cache_hits": 1,
+  "probe_duration_s": 17.004
+}

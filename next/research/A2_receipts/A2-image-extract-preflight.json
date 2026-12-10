@@ -1,0 +1,17 @@
+{
+  "phase": "not_sent",
+  "credits": null,
+  "media_id": null,
+  "status": "ok",
+  "space_id": 10,
+  "page_label": "p1",
+  "tool": "image-extract",
+  "tool_id": "47aaa6b2-3882-402f-ace3-ba6499248848",
+  "available": true,
+  "quote_state": "unknown",
+  "timings_s": {
+    "tool_open": 0.234,
+    "tool_load": 8.952
+  },
+  "probe_duration_s": 9.392
+}

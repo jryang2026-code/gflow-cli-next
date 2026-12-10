@@ -1,0 +1,17 @@
+{
+  "phase": "not_sent",
+  "credits": null,
+  "media_id": null,
+  "status": "ok",
+  "space_id": 10,
+  "page_label": "p1",
+  "tool": "sticker-maker",
+  "tool_id": "cd387165-4ec4-463b-a1e9-4ba87a1fc7f9",
+  "available": true,
+  "quote_state": "unknown",
+  "timings_s": {
+    "tool_open": 4.99,
+    "tool_load": 7.157
+  },
+  "probe_duration_s": 12.446
+}

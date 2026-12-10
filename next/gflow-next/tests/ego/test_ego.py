@@ -182,26 +182,19 @@ def test_nb3_sending_timeout_becomes_unknown(tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node for SDK script contract tests")
-def test_cost_and_cooldown_guards_run_offline():
+def test_cost_and_unreconciled_submission_guards_run_offline():
     scripts = Path(__file__).parents[2] / "src" / "gflow_next" / "adapters" / "ego" / "scripts"
-    source = (scripts / "nb3_generate.js").read_text() + """
+    source = (scripts / "composer.js").read_text() + (scripts / "nb3_generate.js").read_text() + """
       function requireTrue(test) { if (!test) throw Error("guard mismatch"); }
       requireTrue(quoteAmount("生成将消耗 0 个点数") === 0);
       requireTrue(quoteAmount("Generating will cost 3 credits") === 3);
       requireTrue(quoteAmount("0 published videos") === null);
-      const state = { count: 2, last_at: 1000, activity_at: 0, activity_count: 0 };
+      const state = { count: 99, last_at: 1000 };
       class FlowError extends Error {}
-      function blocked(state, now, limits) {
-        try { guardSubmission(state, now, limits); return false; } catch { return true; }
-      }
-      // Pacing is the caller's: without limits only an unreconciled submit blocks.
-      requireTrue(!blocked(state, 2000));
-      requireTrue(!blocked({...state, count: 99}, 2000, {}));
-      requireTrue(blocked({...state, pending: "unknown"}, 999999));
-      requireTrue(blocked(state, 60000, { min_interval_s: 60 }));
-      requireTrue(!blocked(state, 61001, { min_interval_s: 60 }));
-      requireTrue(blocked(state, 999999, { max_submissions: 2 }));
-      requireTrue(!blocked(state, 999999, { max_submissions: 3 }));
+      guardSubmission(state);
+      let rejected = false;
+      try { guardSubmission({...state, pending: "unknown"}); } catch { rejected = true; }
+      requireTrue(rejected);
       const original = originalOptionPattern("1K");
       requireTrue(original.test("1K\\n原始大小 (1K)"));
       requireTrue(original.test("download\\n1K\\n原始大小 (1K)"));
@@ -272,4 +265,4 @@ def test_nb3_receipt_always_carries_phase_credits_media_id(tmp_path):
     assert {"phase", "credits", "media_id"} <= receipt.keys()
     assert receipt["phase"] == "not_sent" and receipt["credits"] is None and receipt["media_id"] is None
     params = fake.calls[0][1]
-    assert params["min_interval_s"] == 60 and params["max_submissions"] == 6
+    assert "min_interval_s" not in params and "max_submissions" not in params

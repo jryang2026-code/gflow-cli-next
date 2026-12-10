@@ -1,0 +1,19 @@
+{
+  "phase": "not_sent",
+  "credits": null,
+  "media_id": null,
+  "status": "error",
+  "space_id": 10,
+  "page_label": "p1",
+  "source_media_id": "27714a08-cc7d-4f69-8049-e3d71d2c1268",
+  "action": "recolor",
+  "code": "object_not_found",
+  "message": "Detected Flow objects: Blue rectangle.",
+  "timings_s": {
+    "project_ready": 9.924,
+    "attach": 18.028,
+    "upload": 0
+  },
+  "upload_cache_hits": 0,
+  "probe_duration_s": 28.117
+}

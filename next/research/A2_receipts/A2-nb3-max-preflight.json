@@ -1,0 +1,24 @@
+{
+  "phase": "not_sent",
+  "credits": 0,
+  "media_id": null,
+  "status": "ok",
+  "space_id": 10,
+  "page_label": "p1",
+  "reference_count": 14,
+  "model": "Nano Banana 3",
+  "settings": [
+    "image\n图片",
+    "1K",
+    "低",
+    "x3"
+  ],
+  "timings_s": {
+    "project_ready": 44.733,
+    "attach": 3.909,
+    "quote": 0.271,
+    "upload": 0
+  },
+  "upload_cache_hits": 0,
+  "probe_duration_s": 49.074
+}

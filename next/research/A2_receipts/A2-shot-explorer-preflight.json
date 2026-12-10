@@ -1,0 +1,17 @@
+{
+  "phase": "not_sent",
+  "credits": null,
+  "media_id": null,
+  "status": "ok",
+  "space_id": 10,
+  "page_label": "p1",
+  "tool": "shot-explorer",
+  "tool_id": "83a78fea-bb55-4ddd-b5d3-43855fba4c6f",
+  "available": true,
+  "quote_state": "unknown",
+  "timings_s": {
+    "tool_open": 9.378,
+    "tool_load": 6.509
+  },
+  "probe_duration_s": 16.084
+}

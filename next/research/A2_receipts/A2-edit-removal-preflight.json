@@ -1,0 +1,18 @@
+{
+  "phase": "not_sent",
+  "credits": null,
+  "media_id": null,
+  "status": "error",
+  "space_id": 10,
+  "page_label": "p1",
+  "code": "ego_action",
+  "message": "Flow did not reach the expected UI state.",
+  "detail": "page.waitForSelector timed out after 6000ms: button.segment-box[aria-label=\"Face\" i]",
+  "timings_s": {
+    "project_ready": 0.009,
+    "attach": 6.01,
+    "upload": 0
+  },
+  "upload_cache_hits": 0,
+  "probe_duration_s": 6.177
+}

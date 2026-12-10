@@ -108,7 +108,7 @@ async function assertProject(page, projectId, suffix = "") {
 async function ready(page, projectId, suffix = "", selector = EDITOR) {
   const expected = projectUrl(projectId) + suffix;
   if ((await page.url()).split(/[?#]/, 1)[0] !== expected) {
-    await page.goto(expected);
+    await page.goto(expected, { waitUntil: "domcontentloaded" });
   }
   const blocked = await obstruction(page);
   if (blocked) throw new FlowError(blocked, "User action is required in Ego Lite.", "needs_user");
@@ -330,17 +330,27 @@ async function searchMedia(page, projectId, name) {
   return previous;
 }
 
-async function mediaPickerChoose(page, name, confirmSelection = true) {
+function pickerMatches({ options, name, thumbnail }) {
+  const matches = [...document.querySelectorAll(options)].flatMap((node, index) => {
+    if (!node.checkVisibility() || !(node.getAttribute("aria-label") === name ||
+        node.innerText.trim().split("\n")[0] === name)) return [];
+    const source = node.querySelector("img")?.getAttribute("src") ?? "";
+    return !thumbnail || source.split(/[=?]/, 1)[0] === thumbnail ? [index] : [];
+  });
+  return matches.length ? matches : null;
+}
+
+async function mediaPickerChoose(page, name, confirmSelection = true, thumbnail = null) {
   const field = '.cdk-overlay-pane input[aria-label="搜索资源"], .cdk-overlay-pane input[aria-label="Search assets"]';
   if (await page.evaluate(selector => Boolean(document.querySelector(selector)?.checkVisibility()), field)) {
     await page.fill(field, name);
   }
   const options = ".cdk-overlay-pane [role=option], .cdk-overlay-pane .asset-item";
-  await page.waitForFunction(({ options, name }) => [...document.querySelectorAll(options)]
-    .some(e => e.checkVisibility() && (e.getAttribute("aria-label") === name || e.innerText.trim().split("\n")[0] === name)),
-  { options, name }, { timeout: 8500 });
-  const pattern = new RegExp(exact(name).source.slice(0, -1) + "(?:\\n|$)", "i");
-  await choose(page, options, pattern, "Select verified project media");
+  const args = { options, name, thumbnail };
+  await page.waitForFunction(pickerMatches, args, { timeout: 8500 });
+  const matches = await page.evaluate(pickerMatches, args);
+  if (matches?.length !== 1) throw new FlowError("ambiguous_reference", "Flow exposes multiple media with this title.");
+  await click(page, `css=${options} >> nth=${matches[0]}`, "Select verified project media");
   const confirm = ".cdk-overlay-pane button.detail-add-to-prompt-btn";
   if (confirmSelection && await page.evaluate(selector => Boolean(document.querySelector(selector)?.checkVisibility()), confirm)) {
     await click(page, confirm, "Attach chosen project media");

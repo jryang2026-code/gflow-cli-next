@@ -1,0 +1,81 @@
+{
+  "phase": "completed",
+  "credits": 0,
+  "media_id": "7b193dec-3665-4a7a-a5aa-e3e521d688a6",
+  "status": "ok",
+  "space_id": 10,
+  "page_label": "p1",
+  "reference_count": 14,
+  "model": "Nano Banana 3",
+  "settings": [
+    "image\n图片",
+    "1K",
+    "低",
+    "x3"
+  ],
+  "submit_enabled": true,
+  "media_ids": [
+    "7b193dec-3665-4a7a-a5aa-e3e521d688a6",
+    "f8722545-1e28-4fb9-9759-eee0b6a0b188",
+    "1916fbeb-ab98-49c9-9540-f656cb9c2089"
+  ],
+  "output": "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh020_kf_t01.jpg",
+  "outputs": [
+    "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh020_kf_t01.jpg",
+    "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh020_kf_t02.jpg",
+    "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh020_kf_t03.jpg"
+  ],
+  "count": 3,
+  "timings_s": {
+    "project_ready": 49.04,
+    "attach": 3.918,
+    "quote": 0.266,
+    "submit_ack": 0.002,
+    "result": 42.197,
+    "download": 21.898,
+    "upload": 0
+  },
+  "upload_cache_hits": 0,
+  "artifacts": [
+    {
+      "path": "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh020_kf_t01.jpg",
+      "media_id": "7b193dec-3665-4a7a-a5aa-e3e521d688a6",
+      "sha256": "eee77b3421696e1178dfb4a9922553d3ac6bc4b0b0e88264e70ea0338af5e514",
+      "image": {
+        "codec_name": "mjpeg",
+        "width": 2816,
+        "height": 352,
+        "pix_fmt": "yuvj420p"
+      }
+    },
+    {
+      "path": "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh020_kf_t02.jpg",
+      "media_id": "f8722545-1e28-4fb9-9759-eee0b6a0b188",
+      "sha256": "bb4a25ecab157d37c064c1a0b7ec1e394af5cc2973d46a4effac81860eb3b64c",
+      "image": {
+        "codec_name": "mjpeg",
+        "width": 2816,
+        "height": 352,
+        "pix_fmt": "yuvj420p"
+      }
+    },
+    {
+      "path": "/Volumes/1TB/个人项目/gflow-cli-next/next/research/A2_shots/ben-s01e01_sh020_kf_t03.jpg",
+      "media_id": "1916fbeb-ab98-49c9-9540-f656cb9c2089",
+      "sha256": "22206017c6e90e018ad65af30b3013716cb32736a0da6c98eec4770bed769cd4",
+      "image": {
+        "codec_name": "mjpeg",
+        "width": 2816,
+        "height": 352,
+        "pix_fmt": "yuvj420p"
+      }
+    }
+  ],
+  "image": {
+    "codec_name": "mjpeg",
+    "width": 2816,
+    "height": 352,
+    "pix_fmt": "yuvj420p"
+  },
+  "probe_duration_s": 117.841
+}

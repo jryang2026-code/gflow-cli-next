@@ -1,0 +1,17 @@
+{
+  "phase": "not_sent",
+  "credits": null,
+  "media_id": null,
+  "status": "error",
+  "space_id": 10,
+  "page_label": "p1",
+  "code": "ui_drift",
+  "message": "Expected exactly one visible Flow control.",
+  "timings_s": {
+    "project_ready": 4.967,
+    "attach": 1.305,
+    "upload": 0.0
+  },
+  "upload_cache_hits": 1,
+  "probe_duration_s": 6.416
+}
