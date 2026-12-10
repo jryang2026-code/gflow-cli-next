@@ -460,7 +460,7 @@ class UpstreamAdapter:
         opts = list(prepared["options"])
         if self.profile and "--profile" not in opts:
             opts += ["--profile", self.profile]
-        if prepared.get("supports_max_credits") and max_credits is not None:
+        if (prepared.get("supports_max_credits") or prepared.get("require_max_credits")) and max_credits is not None:
             opts += ["--max-credits", str(int(max_credits))]
         return [self.resolve_bin(), *prepared["subcommand"], *opts, "--json", "--", *prepared["positionals"]]
 
@@ -481,6 +481,14 @@ class UpstreamAdapter:
         base = {"job_id": job_id, "attempt_id": attempt_id, "op": op, "model_id": prepared.get("model_id"),
                 "expected_credits": expected, "max_credits": max_credits,
                 "warnings": list(prepared.get("warnings") or [])}
+        if prepared.get("require_max_credits") and not prepared.get("supports_max_credits"):
+            # REVIEW2 F1: the caller needs a hard credit cap (draft tier) and this gflow command has none.
+            receipt = SubmitReceipt(**base, phase=SubmitPhase.NOT_SENT, charged="no", next_action="fix_input",
+                                    error=ErrorEnvelope(code="credit_cap_unenforceable",
+                                                        message=f"gflow {' '.join(prepared['subcommand'])} has no "
+                                                                "--max-credits; refused under a required cap"))
+            self._write_checkpoint(checkpoint, receipt, [SubmitPhase.NOT_SENT])
+            return receipt.model_dump(mode="json")
         if expected is not None and expected > max_credits:
             receipt = SubmitReceipt(**base, phase=SubmitPhase.NOT_SENT, charged="no", next_action="fix_input",
                                     error=ErrorEnvelope(code="credit_cap_exceeded",

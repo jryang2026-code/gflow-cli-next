@@ -51,16 +51,33 @@ def contact_sheet(review_dir: Path, items: dict[str, dict[str, Any]], *, columns
 
 
 def _thumbnail(path: Path) -> Image.Image:
-    source = path
     if path.suffix == ".mp4":
+        return _video_thumbnail(path)
+    with Image.open(path) as frame:
+        return ImageOps.pad(frame.convert("RGB"), THUMB, color=(220, 220, 220))
+
+
+VIDEO_SAMPLES = (0.0, 0.35, 0.7, 0.97)  # fractions of the clip: the first frame is the keyframe itself
+
+
+def _video_thumbnail(path: Path) -> Image.Image:
+    """2x2 grid of frames sampled across the clip, so motion and drift are visible on the sheet."""
+    duration = float(subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
+        capture_output=True, check=True, timeout=10, text=True,
+    ).stdout.strip() or 0)
+    cell = (THUMB[0] // 2, THUMB[1] // 2)
+    grid = Image.new("RGB", THUMB, (220, 220, 220))
+    for i, fraction in enumerate(VIDEO_SAMPLES):
         data = subprocess.run(
-            ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-frames:v", "1",
-             "-vf", "scale=480:270:force_original_aspect_ratio=decrease", "-f", "image2pipe", "-vcodec", "png", "-"],
+            ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, duration * fraction):.2f}", "-i", str(path),
+             "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
             capture_output=True, check=True, timeout=10,
         ).stdout
-        source = io.BytesIO(data)
-    with Image.open(source) as frame:
-        return ImageOps.pad(frame.convert("RGB"), THUMB, color=(220, 220, 220))
+        with Image.open(io.BytesIO(data)) as frame:
+            grid.paste(ImageOps.pad(frame.convert("RGB"), cell, color=(220, 220, 220)),
+                       ((i % 2) * cell[0], (i // 2) * cell[1]))
+    return grid
 
 
 def legacy_approved(review_dir: Path, shot: str, sha: str | None) -> bool:

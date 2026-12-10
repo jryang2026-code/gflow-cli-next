@@ -6,6 +6,7 @@ import itertools
 import threading
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from gflow_next.adapters.computer_use import UiQueue
@@ -14,7 +15,15 @@ from gflow_next.cli_run import reconcile_cmd
 from gflow_next.contracts.lifecycle import SubmitPhase
 from gflow_next.contracts.ui import UiArtifact, UiEffect, UiResult
 from gflow_next.jsonio import atomic_write_json, read_json, sha256_file
-from gflow_next.scheduler import BudgetExceeded, CreditLedger, RunStore, dry_run, parse_shots, preview_shot
+from gflow_next.scheduler import (
+    BudgetExceeded,
+    CreditLedger,
+    EpisodeRunner,
+    RunStore,
+    dry_run,
+    parse_shots,
+    preview_shot,
+)
 from gflow_next.scheduler.takes import approve as select_take
 
 from .conftest import FIRST_FIVE, Harness, build_library
@@ -366,3 +375,95 @@ def test_layered_keyframe_nb3_transparent_with_gptimage_fallback(harness: Harnes
     assert [(c["target"], c["transparent"]) for c in h.external.calls] == [("gptimage_layer", True)]
     assert Path(st.outputs[0]).is_file() and r.waiting_review == ["s04"]
     png(h.root / "unused.png")  # helper sanity
+
+
+def test_layered_keyframe_skips_plate_props_and_reuses_library_alpha(harness: Harness):
+    """L1: the plate already shows the red pail (no second pail layer); a prop with an approved
+    transparent ref is composited from the library without a Flow submit."""
+    from gflow_next.assets.cards import RefImage
+    from gflow_next.contracts.shot import PropInShot
+
+    h = harness
+    lib = CardLibrary.load(h.library)
+    s04 = next(s for s in lib.shots["ben_birthday_ep01"] if s.id == "s04")
+    s04.needs_alpha = True
+    s04.props_in_frame = [PropInShot(id="red_pail", role="static"), PropInShot(id="drawing", role="carried")]
+    alpha = png(h.library / "alpha" / "drawing_alpha_v01.png", transparent=True)
+    lib.props["drawing"].refs = [RefImage(path=str(alpha), role="identity", approved=True,
+                                          sha256=sha256_file(alpha))]
+    lib.save()
+    again = next(s for s in CardLibrary.load(h.library).shots["ben_birthday_ep01"] if s.id == "s04")
+    assert [p.id for p in again.props_in_frame] == ["red_pail", "drawing"], again.props_in_frame
+    r = h.run(h.config("d", shots=["s04"]))
+    st = RunStore(h.root, "d").step("s04", "keyframe")
+    assert st.status == "done" and st.backend == "compose", r.as_dict()
+    assert set(st.data["layers"]) == {"ben", "prop:drawing"}
+    assert st.data["layers"]["prop:drawing"]["backend"] == "library"
+    layer_calls = [c for c in h.nb3.calls if c.get("transparent")]
+    assert len(layer_calls) == 1  # only Ben was generated
+
+
+@pytest.mark.parametrize("code", ["quote_nonzero", "quote_unknown"])
+def test_F1_ego_quote_guard_blocks_and_never_falls_back_to_gflow(harness: Harness, code: str):
+    """REVIEW2 F1: a non-zero or unreadable Flow quote stops the shot; gflow image has no --max-credits."""
+    h = harness
+    h.nb3.behaviors["s03-keyframe"] = [code]
+    h.run(h.config("d"))
+    st = RunStore(h.root, "d").step("s03", "keyframe")
+    assert st.status == "blocked" and code in (st.reason or ""), st
+    assert not [s for s in h.generation.submits if s["job_id"] == "s03-keyframe"]
+
+
+@pytest.mark.parametrize("code", ["quote_nonzero", "quote_unknown"])
+def test_F1_quote_guard_on_a_layer_blocks_instead_of_gptimage(harness: Harness, code: str):
+    h = harness
+    lib = CardLibrary.load(h.library)
+    next(s for s in lib.shots["ben_birthday_ep01"] if s.id == "s04").needs_alpha = True
+    lib.save()
+    h.nb3.behaviors["s04-keyframe-ben"] = [code]
+    h.run(h.config("d", shots=["s04"]))
+    st = RunStore(h.root, "d").step("s04", "keyframe")
+    assert st.status == "blocked" and code in (st.reason or "")
+    assert not h.external.calls and not h.generation.submits
+
+
+def test_F1_draft_upstream_fallback_is_capped_at_zero(harness: Harness):
+    """A safe (not quote-related) Ego refusal may fall back, but gflow must carry --max-credits 0."""
+    h = harness
+    h.nb3.behaviors["s03-keyframe"] = ["not_sent"]
+    h.run(h.config("d", shots=["s03"]))
+    (submit,) = [s for s in h.generation.submits if s["job_id"] == "s03-keyframe"]
+    assert submit["max_credits"] == 0 and submit["prepared"]["require_max_credits"] is True
+
+
+def test_unreconciled_flow_submit_blocks_a_layer_instead_of_gptimage(harness: Harness):
+    """L1 sh030: Flow's 'reconcile the previous submit' gate is not 'NB3 cannot draw this layer'."""
+    h = harness
+    lib = CardLibrary.load(h.library)
+    next(s for s in lib.shots["ben_birthday_ep01"] if s.id == "s04").needs_alpha = True
+    lib.save()
+    h.nb3.behaviors["s04-keyframe-ben"] = ["pending_submission"]
+    h.run(h.config("d", shots=["s04"]))
+    st = RunStore(h.root, "d").step("s04", "keyframe")
+    assert st.status in ("blocked", "failed") and "pending_submission" in (st.reason or ""), st
+    assert not h.external.calls and not h.generation.submits
+
+
+def test_a_gate_refusal_does_not_reset_the_abnormal_streak(harness: Harness):
+    """L1 sh060/sh070: an unusual-activity signal, then a submit refused locally (never sent) reset the streak."""
+    h = harness
+    h.nb3.behaviors["s03-keyframe"] = ["abnormal"]
+    h.nb3.behaviors["s05-keyframe"] = ["pending_submission"]
+    h.run(h.config("d", shots=["s03", "s05"]))
+    assert [c["key"] for c in h.nb3.calls] == ["s03-keyframe", "s05-keyframe"]
+    assert h.lane()._read()["abnormal_streak"] == 1
+
+
+def test_abnormal_cooldown_is_configurable(harness: Harness):
+    """The L1 brief cools down 5 minutes after Flow's unusual-activity warning (lane default 120 s)."""
+    h = harness
+    h.nb3.behaviors["s03-keyframe"] = ["abnormal"]
+    config = h.config("d", shots=["s03"], abnormal_cooldown_s=300)
+    EpisodeRunner(h.root, config, h.ports(), clock=h.clock, sleep=h.clock.sleep).run()
+    data = h.lane()._read()
+    assert data["backoff_until"] - h.clock() >= 299, data

@@ -122,8 +122,12 @@ class RunConfig(Contract):
     registry: str | None = None
     keyframe_backend: Literal["auto", "ego", "upstream"] = "auto"
     submit_interval_s: float = 45.0
+    #: First backoff after Flow's unusual-activity warning (doubles per consecutive signal).
+    abnormal_cooldown_s: float = 120.0
     episode_workflow: bool = False
     draft_count: int = Field(2, ge=2, le=4)
+    # Draft only: preview the first keyframe take of shots nobody approved yet (approved.json untouched).
+    preview_unapproved: bool = False
     created_at: str = Field(default_factory=now)
 
 

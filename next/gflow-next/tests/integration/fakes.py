@@ -233,7 +233,14 @@ class FakeNb3:
             self.flight.start(key)
         checkpoint = checkpoint or output.with_suffix(".flow.json")
         if mode == "not_sent":
-            return {"status": "error", "code": "quote_nonzero", "message": "Flow must quote zero", "phase": "not_sent"}
+            return {"status": "error", "code": "ego_action", "message": "Flow did not reach the expected UI state.",
+                    "phase": "not_sent"}
+        if mode in ("quote_nonzero", "quote_unknown"):
+            return {"status": "error", "code": mode, "message": "Flow must explicitly quote zero credits.",
+                    "phase": "not_sent", "credits": 2 if mode == "quote_nonzero" else None}
+        if mode == "pending_submission":
+            return {"status": "error", "code": "pending_submission", "message": "Reconcile the previous Flow submit.",
+                    "phase": "not_sent"}
         if mode == "needs_user":
             return {"status": "needs_user", "code": "login", "message": "sign in to Flow", "phase": "not_sent"}
         if mode == "abnormal":

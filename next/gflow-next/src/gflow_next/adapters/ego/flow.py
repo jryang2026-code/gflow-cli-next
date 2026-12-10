@@ -57,9 +57,10 @@ class EgoFlowProject:
         return dict(self.bridge.run(script, {"project_id": _id(project_id, "project_id"), **params},
                                     timeout_s=timeout))
 
-    def snapshot(self, project_id: str) -> dict[str, Any]:
+    def snapshot(self, project_id: str, *, include_images: bool = True) -> dict[str, Any]:
+        """Project entities. `include_images=False` skips opening root-grid images (sync does not need them)."""
         with local_lock(self.lane):
-            return _ok(self._call("project_snapshot", project_id, timeout=360))
+            return _ok(self._call("project_snapshot", project_id, timeout=360, include_images=include_images))
 
     def ensure_media(self, project_id: str, file: Path, sha256: str, role: str) -> str:
         return self.ensure_media_receipt(project_id, file, sha256, role)["media_id"]

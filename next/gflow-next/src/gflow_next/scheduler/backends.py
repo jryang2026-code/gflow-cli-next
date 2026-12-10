@@ -71,7 +71,9 @@ def from_ego(job_id: str, attempt_id: str, receipt: Mapping[str, Any], output: P
     if status != "ok":
         error = ErrorEnvelope(code=str(receipt.get("code") or ("needs_user" if status == "needs_user" else
                                                                 "ego_error")),
-                              message=str(receipt.get("message") or "Ego operation failed"))
+                              message=str(receipt.get("message") or "Ego operation failed")
+                              + (f" ({receipt['detail']})" if receipt.get("detail") else ""),
+                              details={"detail": str(receipt["detail"])} if receipt.get("detail") else {})
     outputs = list(receipt.get("outputs") or [str(output)]) if phase == "completed" else []
     outputs = outputs if all(Path(p).is_file() for p in outputs) else []
     if phase == "completed":
@@ -92,5 +94,5 @@ def from_ego(job_id: str, attempt_id: str, receipt: Mapping[str, Any], output: P
         quoted_credits=receipt.get("credits"), expected_credits=0, max_credits=0, error=error,
         raw={k: v for k, v in receipt.items() if k in ("status", "code", "message", "phase", "timings_s",
                                                        "credits", "media_id", "upload_cache_hits",
-                                                       "abnormal_activity")},  # lane.looks_abnormal reads it
+                                                       "abnormal_activity", "detail")},  # lane.looks_abnormal reads it
     )

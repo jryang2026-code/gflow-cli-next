@@ -33,6 +33,15 @@ async function waitForNavRow(page, projectId, id) {
   throw new FlowError("collection_id", "The Flow collection did not appear in the library list.");
 }
 
+async function filedSoon(page, projectId, id, name, rounds = 5) {
+  for (let round = 0; round < rounds; round++) {
+    const view = await collectionView(page, projectId, id, { fresh: true });
+    if (view.rows.some(row => row.kind === "image" && row.name === name)) return true;
+    await page.waitForTimeout(2000);
+  }
+  return false;
+}
+
 async function operation(context) {
   await startRpcCapture(context.page);
   try {
@@ -73,15 +82,24 @@ async function upsert({ params, page, timings, fields }) {
   await measure(timings, "attach", async () => {
     for (const name of names.values()) {
       if (found.rows.some(row => row.kind === "image" && row.name === name)) continue;
-      await allMedia(page, projectId);
-      const media = `${GRID}[aria-label=${css(name)}]`;
-      const collection = await waitForNavRow(page, projectId, id);
-      // Collections are folders: dragging from another collection would silently move it out of there.
-      if (!(await scrollGrid(page, "find", media)).found) {
-        throw new FlowError("media_filed", "The reference is already filed in another Flow collection.");
+      // A vanished root tile is not proof of filing: the virtual grid unmounts tiles it scrolls past
+      // (L1: four of six drags "succeeded" that way). Confirm in the collection itself and retry.
+      for (let attempt = 0; ; attempt++) {
+        await allMedia(page, projectId);
+        const media = `${GRID}[aria-label=${css(name)}]`;
+        const collection = await waitForNavRow(page, projectId, id);
+        // Collections are folders: dragging from another collection would silently move it out of there.
+        if (!(await scrollGrid(page, "find", media)).found) {
+          // After a drag the collection list lags the root grid; a moved item is not "filed elsewhere".
+          if (attempt && await filedSoon(page, projectId, id, name)) break;
+          throw new FlowError("media_filed", "The reference is already filed in another Flow collection.");
+        }
+        await page.dragAndDrop(media, collection, { label: "Put reference in collection" });
+        await page.waitForTimeout(1500);
+        found = await collectionView(page, projectId, id, { fresh: true });
+        if (found.rows.some(row => row.kind === "image" && row.name === name)) break;
+        if (attempt >= 2) throw new FlowError("collection_readback", `Flow did not file ${name} in the collection.`);
       }
-      await page.dragAndDrop(media, collection, { label: "Put reference in collection" });
-      await page.waitForFunction(selector => !document.querySelector(selector), media, { timeout: 10000 });
     }
   });
   const wanted = [...names.values()];

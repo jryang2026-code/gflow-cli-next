@@ -315,3 +315,14 @@ def test_N5_atomic_copy_file(tmp_path):
     dst = atomic_copy_file(src, tmp_path / "out" / "b.bin")
     assert dst.read_bytes() == src.read_bytes()
     assert not [p for p in dst.parent.iterdir() if p.name.startswith(".")]
+
+
+def test_ego_failure_detail_survives_into_the_receipt(tmp_path):
+    """L1 sh070: 'Flow did not reach the expected UI state.' arrived without the script's own detail."""
+    from gflow_next.scheduler.backends import from_ego
+    receipt = from_ego("sh070-video", "sh070-video-a1", {
+        "status": "error", "code": "ego_action", "phase": "not_sent",
+        "message": "Flow did not reach the expected UI state.",
+        "detail": "Timeout 8000ms exceeded waiting for selector"}, tmp_path / "x.mp4", op="video")
+    assert receipt.error.details["detail"].startswith("Timeout 8000ms")
+    assert "Timeout 8000ms" in receipt.error.message and receipt.raw["detail"].startswith("Timeout")

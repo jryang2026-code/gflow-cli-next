@@ -199,3 +199,18 @@ def test_interpret_and_parse_helpers():
     r = interpret("video", 10, "noise\n" + pretty)
     assert r["phase"] == SubmitPhase.NOT_SENT and r["error"].code == "recaptcha"
     assert interpret("video", 45, "")["phase"] == SubmitPhase.NOT_SENT
+
+
+def test_F1_required_cap_refuses_image_and_caps_video_at_zero(adapter, fake_gflow, tmp_path):
+    """REVIEW2 F1: draft-tier gflow calls must carry --max-credits 0; `gflow image` cannot, so it never runs."""
+    a = adapter()
+    image = a.prepare(plan("flow_nano_banana_3", mode="i2i", duration=None, resolution="2k", cost=0,
+                           job_id="s18-keyframe"), {"prompt": "keyframe", "refs": ["ben.png"]})
+    n = len(fake_gflow.calls())
+    refused = a.submit({**image, "require_max_credits": True}, max_credits=0, checkpoint=tmp_path / "img.json")
+    assert refused["phase"] == "not_sent" and refused["error"]["code"] == "credit_cap_unenforceable"
+    assert len(fake_gflow.calls()) == n
+    video = a.prepare(plan("flow_veo_3_1_lite_lp", duration=8, cost=0), {"prompt": "p", "initial_frame": "uuid"})
+    a.submit({**video, "require_max_credits": True}, max_credits=0, checkpoint=tmp_path / "vid.json")
+    argv = fake_gflow.calls()[-1]
+    assert argv[argv.index("--max-credits") + 1] == "0"

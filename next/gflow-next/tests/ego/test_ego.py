@@ -230,6 +230,8 @@ def test_settings_rpc_and_memory_binding_run_offline():
       const entries = memoryEntries(payloads[0]);
       requireTrue(entries.length === 2 && entries[0].description === {two_lines}, "entries");
       requireTrue(memoryEntries([[null, null]]) === null, "not a settings payload");
+      requireTrue(memoryEntries([[null, null, null, null, 1]]).length === 0, "empty project memory list (L1)");
+      requireTrue(memoryEntries([[null, null, null, null, 1, true]]).length === 0, "empty list, agent on");
       // A collapsed preview may differ in whitespace; the unique title still binds, and the server text wins.
       const bound = bindMemoryIds([
         {{ index: 0, name: "Style", description: "Soft pencil", enabled: false }},
@@ -266,3 +268,91 @@ def test_nb3_receipt_always_carries_phase_credits_media_id(tmp_path):
     assert receipt["phase"] == "not_sent" and receipt["credits"] is None and receipt["media_id"] is None
     params = fake.calls[0][1]
     assert "min_interval_s" not in params and "max_submissions" not in params
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node for SDK script contract tests")
+def test_media_search_settles_on_related_results():
+    """L1: a large project shows 'related' media instead of the no-results notice for a missing name."""
+    scripts = Path(__file__).parents[2] / "src" / "gflow_next" / "adapters" / "ego" / "scripts"
+    common = (scripts / "common.js").read_text()
+    constants = common[common.index("const NO_RESULTS"):common.index("const EMPTY_VIEW")]
+    source = constants + """
+      function requireTrue(test, label) { if (!test) throw Error("mismatch: " + label); }
+      const page = "收起\\n相关结果\\n与“gflow-next-0571.jpg”相关\\nplay_circle";
+      requireTrue(SEARCH_SETTLED.test(page), "related results header");
+      requireTrue(SEARCH_SETTLED.test("没有与您的选项相符的结果"), "no results notice");
+      requireTrue(SEARCH_SETTLED.test("Related results\\nRelated to x"), "english header");
+      requireTrue(!SEARCH_SETTLED.test("ben 相关结果的说明 in a prompt"), "inline words do not settle");
+    """
+    subprocess.run(["node", "--input-type=module"], input=source, text=True, check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node for SDK script contract tests")
+def test_only_fresh_uploads_wait_for_the_asset_picker():
+    """L1: a reference uploaded in this call must be visible in the picker before it is attached."""
+    scripts = Path(__file__).parents[2] / "src" / "gflow_next" / "adapters" / "ego" / "scripts"
+    composer = (scripts / "composer.js").read_text()
+    helper = composer[composer.index("function freshUploads"):composer.index("async function awaitPickerIndex")]
+    source = helper + """
+      function requireTrue(test, label) { if (!test) throw Error("mismatch: " + label); }
+      const images = [
+        { id: "a", name: "gflow-next-a.jpg", cached_upload: true, cache_hit: false },
+        { id: "b", name: "gflow-next-b.jpg", cached_upload: true, cache_hit: true },
+        { id: "c", name: "Project image", cached_upload: undefined },
+      ];
+      const fresh = freshUploads(images);
+      requireTrue(fresh.length === 1 && fresh[0].id === "a", "only the new upload waits");
+    """
+    subprocess.run(["node", "--input-type=module"], input=source, text=True, check=True)
+    assert "freshUploads(images)) await awaitPickerIndex" in composer
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node for SDK script contract tests")
+def test_prompt_readback_tolerates_paragraph_breaks_and_trailing_newline():
+    """L1: a prompt file ending in a newline read back as 'look.\\n\\n' and failed the readback."""
+    scripts = Path(__file__).parents[2] / "src" / "gflow_next" / "adapters" / "ego" / "scripts"
+    composer = (scripts / "composer.js").read_text()
+    assert "prompt = prompt.trim();" in composer
+    line = next(row for row in composer.splitlines() if "const norm = text =>" in row)
+    source = line.strip() + """
+      function requireTrue(test, label) { if (!test) throw Error("mismatch: " + label); }
+      const prompt = "Line one.\\nLine two look.\\n";
+      requireTrue(norm("@Ben Line one.\\nLine two look.\\n\\n").endsWith(norm(prompt)), "trailing blank paragraph");
+      requireTrue(norm("Line one.\\n\\nLine two look.").endsWith(norm(prompt)), "doubled paragraph break");
+      requireTrue(!norm("Line one.\\nLine two").endsWith(norm(prompt)), "truncated text still fails");
+    """
+    subprocess.run(["node", "--input-type=module"], input=source, text=True, check=True)
+
+
+def test_upload_tile_wait_allows_slow_2k_uploads():
+    """L1: a 2K plate upload appeared after more than 35 s; the tile wait now allows 150 s."""
+    common = (Path(__file__).parents[2] / "src/gflow_next/adapters/ego/scripts/common.js").read_text()
+    assert "async function waitForTile(page, name, tag, timeout = 150000)" in common
+
+
+def test_collection_drag_is_confirmed_in_the_collection():
+    """L1: only 2 of 6 plates were filed; a vanished root tile had been taken as success."""
+    source = (Path(__file__).parents[2] / "src/gflow_next/adapters/ego/scripts/collection_upsert.js").read_text()
+    attach = source[source.index('measure(timings, "attach"'):source.index("const wanted")]
+    assert "!document.querySelector(selector), media" not in attach
+    assert "collectionView(page, projectId, id, { fresh: true })" in attach
+    assert "if (attempt && await filedSoon(page, projectId, id, name)) break;" in attach
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node for SDK script contract tests")
+def test_only_the_leading_unseen_tiles_count_as_new_results():
+    """L1 sh020: an x2 video reported 3 new media; an older tile entering the virtual grid was counted."""
+    composer = (Path(__file__).parents[2] / "src/gflow_next/adapters/ego/scripts/composer.js").read_text()
+    helper = composer[composer.index("function newResults"):composer.index("async function findResults")]
+    source = helper + """
+      function requireTrue(test, label) { if (!test) throw Error("mismatch: " + label); }
+      const previous = new Set(["old1", "old2"]);
+      const tile = (src, loaded = true) => ({ src, loaded });
+      const grid = [tile("new1"), tile("new2"), tile("old1"), tile("old2"), tile("older-scrolled-in")];
+      const found = newResults(previous, grid);
+      requireTrue(found.length === 2 && found[0].src === "new1" && found[1].src === "new2", "lead only");
+      requireTrue(newResults(previous, [tile("new1", false), tile("new2"), tile("old1")]).length === 1, "unloaded wait");
+      requireTrue(newResults(new Set(), [tile("a"), tile("b")]).length === 2, "empty project");
+    """
+    subprocess.run(["node", "--input-type=module"], input=source, text=True, check=True)
+    assert "const candidates = newResults(previous, state.media);" in composer

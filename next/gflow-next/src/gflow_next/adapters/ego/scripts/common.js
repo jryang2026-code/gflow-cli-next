@@ -208,6 +208,10 @@ const GRID = "flow-grid-tile-container";
 const VIEWPORT = ".cdk-virtual-scrollable, cdk-virtual-scroll-viewport";
 const SEARCH = 'input.search-input[aria-label="搜索"], input.search-input[aria-label="Search"]';
 const NO_RESULTS = /没有与您的选项相符的结果|No results match/i;
+// A large project answers a search without an exact hit with semantically "related" media instead of
+// the no-results notice (L1, resident project). Exact matches are still counted by tile label below.
+const RELATED_RESULTS = /(?:^|\n)\s*(?:相关结果|Related results)\s*(?:\n|$)/i;
+const SEARCH_SETTLED = new RegExp(`${NO_RESULTS.source}|${RELATED_RESULTS.source}`, "i");
 const EMPTY_VIEW = /开始创建或拖放媒体|Start creating or drop media/i;
 const DOWNLOAD = 'button[aria-label="下载媒体内容"], button[aria-label="Download media"]';
 const AGENT = 'button[aria-label="Flow 智能体"], button[aria-label="Flow Agent"]';
@@ -317,7 +321,7 @@ async function searchMedia(page, projectId, name) {
   await page.waitForFunction(({ grid, query, none }) => !document.querySelector("flow-loading-tile") && (
     [...document.querySelectorAll(grid)].some(tile => (tile.getAttribute("aria-label") ?? "").toLowerCase().includes(query)) ||
     new RegExp(none.source, none.flags).test(document.body.innerText)),
-  { grid: GRID, query: name.toLowerCase(), none: { source: NO_RESULTS.source, flags: NO_RESULTS.flags } },
+  { grid: GRID, query: name.toLowerCase(), none: { source: SEARCH_SETTLED.source, flags: SEARCH_SETTLED.flags } },
   { timeout: 15000 });
   let previous = -1;
   for (let round = 0; round < 8; round++) {
@@ -485,6 +489,8 @@ async function rpcPayloads(page, rpc) {
 
 // Kcr7Ub returns the project settings, whose memory list is [[id, title, description, enabled?, ...]].
 function memoryEntries(payload) {
+  // A project without memories answers [[null,null,null,null,1]] (L1, resident project): an empty list.
+  if (Array.isArray(payload?.[0]) && payload[0].length >= 5 && payload[0][1] == null) return [];
   const list = payload?.[0]?.[1]?.[1];
   if (!Array.isArray(list)) return null;
   return list.filter(Array.isArray).map(entry => ({
@@ -536,7 +542,8 @@ async function openAgentSettings(page) {
   await wait(page, "flow-memory-section", 10000);
 }
 
-async function waitForTile(page, name, tag, timeout = 35000) {
+// 2K plates converted to PNG took longer than 35 s to appear in a large project grid (L1).
+async function waitForTile(page, name, tag, timeout = 150000) {
   await page.waitForSelector(tileSelector(name, tag), { state: "visible", timeout });
 }
 

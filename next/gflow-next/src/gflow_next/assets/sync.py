@@ -43,13 +43,36 @@ def state_path(root: Path, project_id: str) -> Path:
     return root / ".gflow-next" / "sync" / f"{project_id}.json"
 
 
-def _entries(library: CardLibrary):
+def _entries(library: CardLibrary, only: frozenset[str] | None = None):
+    """Every card, or only the card ids in `only` (an episode's cast, sets, props and style)."""
     for kind in ("character", "set", "prop"):
         for card_id, card in sorted(library.table(kind).items()):
-            yield f"{kind}:{card_id}", kind, card_id, card
+            if only is None or card_id in only:
+                yield f"{kind}:{card_id}", kind, card_id, card
     if library.style:
         card_id = library.style.id or "style_bible"
-        yield f"style:{card_id}", "style", card_id, library.style
+        if only is None or card_id in only:
+            yield f"style:{card_id}", "style", card_id, library.style
+
+
+def _ref_shas(library: CardLibrary, kind: str, card_id: str, card: Any) -> set[str]:
+    shas = set()
+    for ref in _card_refs(kind, card):
+        file = library.resolve_ref(kind, card_id, ref)
+        if file is not None and file.is_file():
+            shas.add(sha256_file(file))
+        elif ref.sha256:
+            shas.add(ref.sha256)
+    return shas
+
+
+def _set_shas(library: CardLibrary) -> set[str]:
+    """References filed in a location collection. A Flow image lives in one collection at a time (P3), so a
+    prop that reuses a location plate (L1: the red pail and blank sign cards point at the yard plate) does not
+    take it out of the location collection."""
+    if not library.series:
+        return set()
+    return {sha for card_id, card in library.table("set").items() for sha in _ref_shas(library, "set", card_id, card)}
 
 
 def _local_digest(library: CardLibrary, kind: str, card_id: str, enabled: bool) -> str:
@@ -94,6 +117,7 @@ def plan_sync(
     baseline: Mapping[str, Any],
     *,
     enable_style: bool | None = None,
+    only: frozenset[str] | None = None,
 ) -> list[SyncEntry]:
     if snapshot.get("project_id") != project_id:
         raise ValueError("The Flow snapshot is from a different project.")
@@ -102,7 +126,8 @@ def plan_sync(
         kind: {item["id"]: item for item in snapshot.get(key, [])}
         for kind, key in SNAPSHOT_KEY.items()
     }
-    for key, kind, card_id, card in _entries(library):
+    filed = _set_shas(library)
+    for key, kind, card_id, card in _entries(library, only):
         base = baseline.get(key, {})
         binding = getattr(card, "flow_binding", None)
         entity_id = base.get("entity_id") or (binding.entity_id if binding and binding.project_id == project_id else None)
@@ -151,6 +176,8 @@ def plan_sync(
             ref.path or ref.flow_media_id for ref in _card_refs(kind, card)
         ):
             action, reason = "skip", "no_reference_media"
+        elif action == "push" and kind == "prop" and (own := _ref_shas(library, kind, card_id, card)) and own <= filed:
+            action, reason = "skip", "reference_filed_in_location_collection"
         plan.append(SyncEntry(key, action, reason, entity_id, local, remote))
     return plan
 
@@ -171,10 +198,13 @@ def _media_bindings(
     refs = sorted(_card_refs(kind, card), key=lambda ref: ref.role != "identity")
     if kind == "character":
         refs = refs[:1]
+    filed = _set_shas(library) if kind == "prop" else set()
     for ref in refs:
         file = library.resolve_ref(kind, card_id, ref)
         if file is not None:
             actual = sha256_file(file)
+            if actual in filed:
+                continue
             if ref.sha256 and ref.sha256 != actual:
                 raise ValueError(f"Reference drift in {kind}:{card_id}.")
             bindings[actual] = port.ensure_media(project_id, file, actual, ref.role)
@@ -239,6 +269,15 @@ def _apply_pull(kind: str, card: Any, remote: dict[str, Any], base: Mapping[str,
     card.revision += 1
 
 
+def _snapshot(port: FlowProjectPort, project_id: str) -> Mapping[str, Any]:
+    """Characters, collections and memories; root-grid images are skipped when the port supports it."""
+    import inspect
+
+    if "include_images" in inspect.signature(port.snapshot).parameters:
+        return port.snapshot(project_id, include_images=False)
+    return port.snapshot(project_id)
+
+
 def synchronize(
     port: FlowProjectPort,
     root: Path,
@@ -246,6 +285,7 @@ def synchronize(
     direction: Literal["plan", "push", "pull"],
     *,
     enable_style: bool | None = None,
+    only: frozenset[str] | None = None,
 ) -> dict[str, Any]:
     import fcntl
 
@@ -253,8 +293,8 @@ def synchronize(
     if direction == "plan":
         # A dry run does not create a library state directory.
         baseline = read_json(path) if path.exists() else {}
-        entries = plan_sync(CardLibrary.load(root), project_id, port.snapshot(project_id), baseline,
-                            enable_style=enable_style)
+        entries = plan_sync(CardLibrary.load(root), project_id, _snapshot(port, project_id), baseline,
+                            enable_style=enable_style, only=only)
         return {"project_id": project_id, "entries": [asdict(item) for item in entries], "applied": []}
 
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -262,8 +302,8 @@ def synchronize(
         fcntl.flock(lock, fcntl.LOCK_EX)
         library = CardLibrary.load(root)
         baseline = read_json(path) if path.exists() else {}
-        snapshot = port.snapshot(project_id)
-        entries = plan_sync(library, project_id, snapshot, baseline, enable_style=enable_style)
+        snapshot = _snapshot(port, project_id)
+        entries = plan_sync(library, project_id, snapshot, baseline, enable_style=enable_style, only=only)
         applied = _apply(port, library, root, project_id, direction, enable_style, entries, baseline, path)
     return {"project_id": project_id, "entries": [asdict(item) for item in entries], "applied": applied}
 

@@ -44,7 +44,7 @@ def _episode(value: str | Path | None) -> tuple[Workspace, EpisodeSource, Path, 
 
 
 def _config(ep: EpisodeSource, library: Path, settings: dict[str, Any], tier: str, shot_spec: str | None,
-            cap: int, count: int = 2) -> RunConfig:
+            cap: int, count: int = 2, preview_unapproved: bool = False) -> RunConfig:
     lib = load_library(library, ep)
     shots = [shot.id for shot in lib.shots.get(ep.episode_id, [])]
     if not shots:
@@ -54,7 +54,8 @@ def _config(ep: EpisodeSource, library: Path, settings: dict[str, Any], tier: st
         run_id=f"{ep.episode_id}-{tier}", episode=str(ep.path), library=str(library), tier=tier,
         shots=parse_shots(shot_spec, shots), max_credits=cap, episode_workflow=True, draft_count=count,
         project_id=str(UUID(project)) if project else None,
-        submit_interval_s=settings.get("interval", 45),
+        submit_interval_s=settings.get("interval", 45), preview_unapproved=preview_unapproved,
+        abnormal_cooldown_s=settings.get("abnormal_cooldown", 120),
     )
 
 
@@ -105,18 +106,32 @@ def lint(episode: str | None, shots: str | None, as_json: bool) -> None:
 @EPISODE
 def sync(episode: str | None) -> None:
     """Push the episode's series cards to its Flow project."""
-    workspace, _ep, library, settings = _episode(episode)
+    workspace, ep, library, settings = _episode(episode)
     project = settings.get("project") or os.environ.get("GFLOW_NEXT_PROJECT")
     if not project:
         raise click.ClickException("set project in gflow-next.toml")
-    sync_cards("push", library, project, settings.get("enable_style"), workspace.root)
+    sync_cards("push", library, project, settings.get("enable_style"), workspace.root, episode_cards(ep))
+
+
+def episode_cards(ep: EpisodeSource) -> frozenset[str]:
+    """Card ids the episode's shots name: style, location, cast and props (in or out of frame)."""
+    ids: set[str] = {ep.data["style_bible_ref"]} if ep.data.get("style_bible_ref") else set()
+    for shot in ep.shots:
+        entities = shot.get("entities") or {}
+        ids.update(filter(None, [entities.get("style"), entities.get("location"), shot.get("set")]))
+        ids.update(entities.get("characters") or [])
+        ids.update(entities.get("props") or [])
+        ids.update(c["id"] for c in shot.get("cast") or [] if c.get("id"))
+        ids.update(p["id"] if isinstance(p, dict) else p for p in shot.get("props_in_frame") or [])
+    return frozenset(ids)
 
 
 def _run(tier: str, episode: str | None, shots: str | None, cap: int | None, count: int,
-         offline: bool, as_json: bool) -> None:
+         offline: bool, as_json: bool, preview_unapproved: bool = False) -> None:
     workspace, ep, library, settings = _episode(episode)
     try:
-        config = _config(ep, library, settings, tier, shots, cap if cap is not None else 1_000_000, count)
+        config = _config(ep, library, settings, tier, shots, cap if cap is not None else 1_000_000, count,
+                         preview_unapproved)
         if offline:
             plan = dry_run(workspace.root, config)
             if cap is None:
@@ -135,10 +150,13 @@ def _run(tier: str, episode: str | None, shots: str | None, cap: int | None, cou
 @SHOT_SELECTION
 @click.option("--count", type=click.IntRange(2, 4), default=2, show_default=True, help="Video takes per shot.")
 @click.option("--dry-run", "offline", is_flag=True, help="Compile and estimate offline.")
+@click.option("--preview-unapproved", is_flag=True,
+              help="Also preview the first keyframe take of unapproved shots. Nothing is approved.")
 @JSON
-def draft(episode: str | None, shots: str | None, count: int, offline: bool, as_json: bool) -> None:
+def draft(episode: str | None, shots: str | None, count: int, offline: bool, as_json: bool,
+          preview_unapproved: bool) -> None:
     """Prepare NB3 keyframes and generate zero-credit Veo previews after review."""
-    _run("draft", episode, shots, 0, count, offline, as_json)
+    _run("draft", episode, shots, 0, count, offline, as_json, preview_unapproved)
 
 
 @click.command()
@@ -217,12 +235,14 @@ def _choose(ep: EpisodeSource, sid: str, stage: str, take: str | None) -> Path:
 
 
 @review.command("contact-sheet")
-@STAGE
+@click.option("--stage", type=click.Choice(["kf", "vd", "vf", "all"]), default="kf", show_default=True,
+              help="all: every keyframe take, then its videos (several frames each), shot by shot.")
 def review_sheet(stage: str) -> None:
     workspace, ep, _, _ = _review_episode()
+    stages = ("kf", "vd", "vf") if stage == "all" else (stage,)
     items = {
-        f"{shot['id']}/{take.name}": {"path": str(take), "sha256": sha256_file(take)}
-        for shot in ep.shots for take in _choices(ep, shot["id"], stage)
+        f"{shot['id']}/{n}/{take.name}": {"path": str(take), "sha256": sha256_file(take)}
+        for shot in ep.shots for n, kind in enumerate(stages) for take in _choices(ep, shot["id"], kind)
     }
     click.echo(contact_sheet(workspace.root / ".gflow-next" / "review" / ep.episode_id / stage, items)
                or "No eligible takes")

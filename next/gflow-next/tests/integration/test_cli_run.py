@@ -134,3 +134,31 @@ def test_episode_keyframe_fallback_needs_safe_evidence(wired, monkeypatch, behav
         result = invoke("draft", "--shots", "s02")
         assert result.exit_code == 2 and "unknown outcome" in result.output
         assert len(h.nb3.calls) == 1 and not h.generation.submits
+
+
+def test_draft_preview_unapproved_makes_videos_without_approving(wired: Harness, monkeypatch):
+    """L1: the orchestrator reviews later, so drafts preview take t01 and approved.json stays untouched."""
+    from gflow_next.jsonio import read_json
+    from gflow_next.scheduler.takes import read_meta
+
+    h = wired
+    monkeypatch.setenv("GFLOW_NEXT_ROOT", str(h.root))
+    (h.root / "gflow-next.toml").write_text(f'project = "{PROJECT}"\n[series.ben]\nlibrary = "{h.library}"\n')
+    assert invoke("init", h.episode.dir).exit_code == 0
+    result = invoke("draft", "--shots", "s02", "--preview-unapproved")
+    assert result.exit_code == 0, result.output
+    keyframes = sorted((h.episode.dir / "takes" / "s02").glob("*_kf_*.jpg"))
+    videos = sorted((h.episode.dir / "takes" / "s02").glob("*_vd_*.mp4"))
+    assert len(keyframes) == 2 and len(videos) == 2
+    assert read_meta(videos[0])["keyframe_sha256"] == read_meta(keyframes[0])["sha256"]
+    approved = read_json(h.episode.dir / "approved.json") if (h.episode.dir / "approved.json").is_file() else {}
+    assert "kf" not in approved.get("s02", {}) and "vd" not in approved.get("s02", {})
+    # Without the flag the gate still waits for a human decision; the preview is kept.
+    again = invoke("draft", "--shots", "s02")
+    assert again.exit_code == 3, again.output
+    assert len(list((h.episode.dir / "takes" / "s02").glob("*_vd_*.mp4"))) == 2
+    # Approving t01 later links the existing preview to the approved keyframe.
+    assert invoke("review", "approve", "s02", "--take", "t01").exit_code == 0
+    assert invoke("review", "approve", "s02", "--stage", "vd", "--take", "t01").exit_code == 0
+    sheet = invoke("review", "contact-sheet", "--stage", "all")
+    assert sheet.exit_code == 0 and sheet.output.strip().endswith("contact_sheet.png"), sheet.output

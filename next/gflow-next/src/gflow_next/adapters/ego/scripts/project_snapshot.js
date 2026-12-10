@@ -12,6 +12,12 @@ async function operation({ params, page, timings }) {
   const unique = (rows, row) => rows.filter(other => other.kind === row.kind && other.name === row.name).length === 1;
   await measure(timings, "entities", async () => {
     for (const row of grid.rows) {
+      if (row.kind === "image" && params.include_images === false) {
+        // Sync needs characters, collections and memories only. A production project holds hundreds of
+        // root-grid images, and opening each one exceeded the 360 s round (L1, resident project).
+        partial.image = true;
+        continue;
+      }
       if (!unique(grid.rows, row)) {
         partial[row.kind] = true;
         continue;

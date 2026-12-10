@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 
 from gflow_next.assets.cards import CardLibrary, CharacterCard, RefImage, StyleBible
 from gflow_next.assets.sync import plan_sync, state_path, synchronize
@@ -144,3 +145,73 @@ def test_failed_write_keeps_created_entity_and_retries_it(tmp_path):
     from gflow_next.jsonio import atomic_write_json
     atomic_write_json(state_path(tmp_path, PROJECT), state)
     assert synchronize(port, tmp_path, PROJECT, "plan")["entries"][0]["reason"] == "previous_write_requires_readback"
+
+
+def test_sync_can_be_limited_to_an_episodes_cards(tmp_path):
+    """L1: `gflow-next sync` pushes only the episode's cards, not every character in the series library."""
+    library = make_library(tmp_path)
+    other = library.characters["ben"].model_copy(update={"id": "felix", "name": "Felix"})
+    library.characters["felix"] = other
+    library.save()
+    port = FakeProject()
+    result = synchronize(port, tmp_path, PROJECT, "push", only=frozenset({"ben"}))
+    assert result["applied"] == ["character:ben"]
+    assert [entry["key"] for entry in result["entries"]] == ["character:ben"]
+    assert [write["name"] for write in port.writes] == ["Ben"]
+
+
+def test_episode_cards_cover_cast_sets_props_and_style():
+    from types import SimpleNamespace
+
+    from gflow_next.cli_episode import episode_cards
+
+    ep = SimpleNamespace(
+        data={"style_bible_ref": "sty-pencil-book"},
+        shots=[{"entities": {"location": "loc-yard", "characters": ["chr-ben"], "props": ["prp-pail"]},
+                "cast": [{"id": "chr-mice"}], "props_in_frame": [{"id": "prp-pinwheel"}], "set": "loc-yard"}],
+    )
+    assert episode_cards(ep) == {"sty-pencil-book", "loc-yard", "chr-ben", "chr-mice", "prp-pail", "prp-pinwheel"}
+
+
+def test_sync_snapshot_skips_root_grid_images_when_supported(tmp_path):
+    """L1: opening every root-grid image of a production project timed out the snapshot round."""
+    make_library(tmp_path)
+    seen = {}
+
+    class Port(FakeProject):
+        def snapshot(self, project_id, *, include_images=True):
+            seen["include_images"] = include_images
+            return super().snapshot(project_id)
+
+    synchronize(Port(), tmp_path, PROJECT, "plan")
+    assert seen == {"include_images": False}
+    source = (Path(__file__).parents[2] / "src/gflow_next/adapters/ego/scripts/project_snapshot.js").read_text()
+    assert 'row.kind === "image" && params.include_images === false' in source
+
+
+def test_prop_sharing_a_location_plate_is_not_refiled(tmp_path):
+    """L1: prp-red-pail's only ref is the yard plate; pushing it would pull the plate out of 'ben · 地点'."""
+    from gflow_next.assets.cards import PropCard, SceneCard, Setup
+    from gflow_next.assets.sync import _set_shas
+
+    plate = tmp_path / "plate.png"
+    plate.write_bytes(b"yard plate")
+    own = tmp_path / "pinwheel.png"
+    own.write_bytes(b"pinwheel")
+
+    def prop(card_id, *refs):
+        return PropCard(id=card_id, name=card_id, canonical_descriptor=card_id, short_descriptor=card_id,
+                        refs=[RefImage(path=str(ref), role="identity") for ref in refs])
+
+    yard = SceneCard(id="loc-yard", name="yard", canonical_descriptor="yard", geometry_paragraph="open yard",
+                     setups={"A_WIDE": Setup(plate=RefImage(path=str(plate), role="geometry"))})
+    library = CardLibrary(root=tmp_path / "ben", layout="naming",
+                          style=StyleBible(medium_descriptor="pencil", series_id="ben"),
+                          sets={"loc-yard": yard},
+                          props={"prp-pail": prop("prp-pail", plate), "prp-pinwheel": prop("prp-pinwheel", plate, own)})
+    snapshot = {"project_id": PROJECT, "characters": [], "collections": [], "style_memories": []}
+    plan = {entry.key: entry for entry in plan_sync(library, PROJECT, snapshot, {})}
+    assert (plan["prop:prp-pail"].action, plan["prop:prp-pail"].reason) == (
+        "skip", "reference_filed_in_location_collection")
+    assert plan["prop:prp-pinwheel"].action == "push"
+    assert len(_set_shas(library)) == 1

@@ -125,7 +125,8 @@ def resume_cmd(run_id: str | None, max_credits: int | None, unpause: bool, root:
     config = store.config()
     if max_credits is not None:
         config = config.model_copy(update={"max_credits": max_credits})
-    lane = LANE_FACTORY(config, root) or acquire_lane(root, interval_s=config.submit_interval_s)
+    lane = LANE_FACTORY(config, root) or acquire_lane(root, interval_s=config.submit_interval_s,
+                                                        backoff_base_s=config.abnormal_cooldown_s)
     if unpause and lane.paused:
         lane.unpause()
         click.echo("flow lane unpaused", err=True)
@@ -159,15 +160,16 @@ def run_status(store: RunStore) -> dict[str, Any]:
 @click.argument("shot")
 @click.argument("step", type=click.Choice(["keyframe", "fix", "video", "upscale"]))
 @click.option("--not-sent", is_flag=True, help="You checked Flow: the attempt never arrived. Releases its credits.")
-@click.option("--artifact", type=click.Path(exists=True, dir_okay=False, path_type=Path),
-              help="You found and downloaded the take: register this file.")
+@click.option("--artifact", "artifacts", multiple=True,
+              type=click.Path(exists=True, dir_okay=False, path_type=Path),
+              help="You found and downloaded the take: register this file (repeat for each take of an x2 submit).")
 @click.option("--credits", "charged", type=click.IntRange(min=0), help="Credits Flow actually charged (with --artifact).")
 @click.option("--media-id", "media_ids", multiple=True)
 @_root_option
-def reconcile_cmd(run_id: str, shot: str, step: str, not_sent: bool, artifact: Path | None, charged: int | None,
+def reconcile_cmd(run_id: str, shot: str, step: str, not_sent: bool, artifacts: tuple[Path, ...], charged: int | None,
                   media_ids: tuple[str, ...], root: Path) -> None:
     """Settle an attempt whose outcome is unknown, from evidence you checked by hand."""
-    if not_sent == bool(artifact):
+    if not_sent == bool(artifacts):
         raise click.UsageError("give exactly one of --not-sent or --artifact")
     store = RunStore(root, _resolve(root, run_id))
     if shot not in store.load().shots:
@@ -176,7 +178,7 @@ def reconcile_cmd(run_id: str, shot: str, step: str, not_sent: bool, artifact: P
     runner = EpisodeRunner(root, config, PORTS_FACTORY(config, root), lane=LANE_FACTORY(config, root))
     try:
         with exclusive_or_fail(store.dir / ".run.lock", f"run {store.run_id}"):
-            runner.reconcile_manually(shot, step, artifact, charged, list(media_ids))
+            runner.reconcile_manually(shot, step, list(artifacts), charged, list(media_ids))
     except (LockBusy, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"{shot}:{step} settled; `gflow-next x resume {store.run_id}` continues")

@@ -50,17 +50,19 @@ def sync_pull(library: Path, project: str) -> None:
 
 
 def _run(direction: Literal["plan", "push", "pull"], library: Path, project: str,
-         enable_style: bool | None, lane_root: Path | None) -> None:
+         enable_style: bool | None, lane_root: Path | None, only: frozenset[str] | None = None) -> None:
     try:
         project_id = str(UUID(project))
         if lane_root is None:  # plan and pull only read Flow
-            result = synchronize(EgoFlowProject(), library, project_id, direction, enable_style=enable_style)
+            result = synchronize(EgoFlowProject(), library, project_id, direction, enable_style=enable_style,
+                                     only=only)
         else:
             # Uploads and entity saves hold the account's Flow lane exclusively (no submit spacing).
             lane = acquire_lane(lane_root)
             with lane.write(wait_for_backoff=True):
                 try:
-                    result = synchronize(EgoFlowProject(), library, project_id, direction, enable_style=enable_style)
+                    result = synchronize(EgoFlowProject(), library, project_id, direction, enable_style=enable_style,
+                                     only=only)
                 except FlowOperationError as exc:
                     if looks_abnormal(exc.receipt):
                         lane.report(True)

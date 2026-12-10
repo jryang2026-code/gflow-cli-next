@@ -137,6 +137,10 @@ class RunResult:
 
 
 
+#: Ego refusals that mean Flow would charge (or did not show a price). They stop the shot: no fallback.
+QUOTE_GUARD_CODES = frozenset({"quote_nonzero", "quote_unknown", "model_not_allowed", "credit_cap_exceeded"})
+
+
 class EpisodeRunner:
     def __init__(self, root: Path, config: RunConfig, ports: Ports, *, lane: FlowLane | None = None,
                  registry: Any = None, clock: Callable[[], float] | None = None,
@@ -158,7 +162,8 @@ class EpisodeRunner:
         if missing:
             raise ValueError(f"shots not in the library: {missing}")
         self.shots = {sid: all_shots[sid] for sid in config.shots}
-        lane_kw: dict[str, Any] = {"interval_s": config.submit_interval_s}
+        lane_kw: dict[str, Any] = {"interval_s": config.submit_interval_s,
+                                   "backoff_base_s": config.abnormal_cooldown_s}
         if clock:
             lane_kw["clock"] = clock
         if sleep:
@@ -351,19 +356,21 @@ class EpisodeRunner:
             except NeedsUi as exc:
                 raise ValueError(str(exc)) from exc
 
-    def reconcile_manually(self, sid: str, step: str, artifact: Path | None,
+    def reconcile_manually(self, sid: str, step: str, artifacts: Path | list[Path] | None,
                            credits: int | None, media: list[str]) -> None:
         st = self._get(sid, step)
         if st.status != "unknown":
             raise ValueError(f"{sid}:{step} is {st.status}, not unknown")
         key = st.attempt_id or ""
         entry = self.ledger.entries().get(key, {})
-        if artifact is None:
+        if isinstance(artifacts, Path):
+            artifacts = [artifacts]
+        if not artifacts:
             self._clear_ego_pending(st)
             self._reset_not_sent(sid, step, key, "manual reconcile: not sent")
         else:
             amount = credits if credits is not None else int(entry.get("amount") or 0)
-            self._accept(sid, step, [artifact], media or st.media_ids, amount, key,
+            self._accept(sid, step, list(artifacts), media or st.media_ids, amount, key,
                          estimated=credits is None, recovered=st)
 
     def _clear_ego_pending(self, st: StepState) -> None:
@@ -485,6 +492,13 @@ class EpisodeRunner:
         for backend in order:
             if backend == "ego":
                 receipt = self._ego_submit(sid, step, cp, transparent=transparent, layer=layer)
+                code = receipt.error.code if receipt.error else None
+                if receipt.phase == SubmitPhase.NOT_SENT and code in QUOTE_GUARD_CODES:
+                    # REVIEW2 F1: Flow wants credits (or hid the price). Never route around the 0-credit gate
+                    # through gflow image (no --max-credits) or another provider; a human decides.
+                    self._upd(sid, step, data={**self._get(sid, step).data, "layer_inflight": None})
+                    self._block(sid, step, f"Flow quote guard ({code}): "
+                                f"{receipt.error.message if receipt.error else ''}; not retried elsewhere")
             else:
                 receipt = self._port_submit(sid, step, route, {
                     "prompt": cp.text, "refs": [str(p) for p in self._ref_paths(cp)],
@@ -499,6 +513,7 @@ class EpisodeRunner:
             break
         assert last is not None
         if (layer is not None and last.phase == SubmitPhase.NOT_SENT and not wants_ui(last)
+                and (not last.error or last.error.code != "pending_submission")  # L1: a gate, not a refusal
                 and not looks_abnormal(last.model_dump(mode="json"))):
             return []  # the caller falls back to gpt-image for this layer (not a Flow write)
         if layer is not None and last.phase == SubmitPhase.ACCEPTED and last.error is not None and \
@@ -596,8 +611,15 @@ class EpisodeRunner:
             except Exception as exc:  # noqa: BLE001 — an unexpected transport failure is uncertain
                 raw = {"status": "error", "code": type(exc).__name__, "message": str(exc), "phase": "unknown"}
             receipt = from_ego(job_id, attempt_id, raw, output, op="video" if suffix == ".mp4" else "image", model=model)
-            self.lane.report(looks_abnormal(receipt.model_dump(mode="json")))
+            self._report_lane(receipt)
         return self._record_receipt(sid, step, receipt, checkpoint)
+
+    def _report_lane(self, receipt: SubmitReceipt) -> None:
+        """Feed the lane's unusual-activity streak. Only a submit Flow actually received may end a streak:
+        a local refusal (pending journal, quote guard) says nothing about Flow's risk control (L1 sh070)."""
+        abnormal = looks_abnormal(receipt.model_dump(mode="json"))
+        if abnormal or receipt.phase != SubmitPhase.NOT_SENT:
+            self.lane.report(abnormal)
 
     def _record_receipt(self, sid: str, step: str, receipt: SubmitReceipt, checkpoint: Path) -> SubmitReceipt:
         abnormal = looks_abnormal(receipt.model_dump(mode="json"))
@@ -631,6 +653,9 @@ class EpisodeRunner:
             prepared = {**prepared, "expected_credits": quoted}
         quote = quoted if quoted is not None else port.quote(prepared)
         amount = int(quote if quote is not None else route.estimated_cost.amount)
+        if self.config.tier == "draft":
+            # REVIEW2 F1: every draft gflow call carries --max-credits 0; ops without the flag are refused.
+            prepared, amount = {**prepared, "require_max_credits": True}, 0
         attempt_id, n = self._attempt(sid, step, layer)
         checkpoint = self._shot_dir(sid, step) / f"{attempt_id}.checkpoint.json"
         self._check_paused()
@@ -653,8 +678,7 @@ class EpisodeRunner:
             receipt = from_mapping(job_id, attempt_id, raw, backend="upstream", op=op)
             if receipt.attempt_id != attempt_id:
                 receipt = receipt.model_copy(update={"attempt_id": attempt_id})
-            abnormal = looks_abnormal(receipt.model_dump(mode="json"))
-            self.lane.report(abnormal)  # inside the lane, before anyone else can submit
+            self._report_lane(receipt)  # inside the lane, before anyone else can submit
         return self._record_receipt(sid, step, receipt, checkpoint)
 
     def _check_paused(self) -> None:
@@ -905,11 +929,33 @@ class EpisodeRunner:
             opts = {"entity": c.id, "pose": c.action, "expression": c.expression}
             jobs.append((c.id, self.compile("nb3_layer_character", shot, **opts),
                          self.compile("gptimage_layer", shot, **opts, **style)))
+        scene = self.lib.sets.get(shot.set_id)
+        setup = scene.setups.get(shot.setup) if scene else None
+        in_plate = set(setup.visible_fixed_props) if setup and plate is not None else set()
         for p in shot.props_in_frame:
+            if p.id in in_plate:
+                continue  # the plate already draws this fixed prop; a layer would duplicate it (L1: two red pails)
             nb3 = self.compile("nb3_layer_prop", shot, entity=f"prop:{p.id}", state=p.state)
             gpt = self.compile("gptimage_layer", shot, entity=f"prop:{p.id}", state=p.state, **style)
             jobs.append((f"prop:{p.id}", nb3, gpt))
         return jobs
+
+    def _library_alpha(self, ent: str) -> Path | None:
+        """An approved transparent PNG on a prop card stands in for a freshly generated layer (no Flow submit)."""
+        from PIL import Image
+
+        kind, _, card_id = ent.partition(":")
+        card = self.lib.props.get(card_id) if kind == "prop" else None
+        for ref in card.refs if card else []:
+            path = self.lib.resolve_ref("prop", card_id, ref)
+            if not (ref.approved and path and path.suffix.lower() == ".png" and path.is_file()):
+                continue
+            if ref.sha256 and sha256_file(path) != ref.sha256:
+                continue
+            with Image.open(path) as image:
+                if image.mode == "RGBA" and image.getchannel("A").getextrema()[0] < 255:
+                    return path
+        return None
 
     def _layered_keyframe(self, sid: str, shot: ShotSpec) -> None:
         from ..compose import Layer, compose_to_png
@@ -933,6 +979,12 @@ class EpisodeRunner:
         for ent, nb3, gpt in jobs:
             done = layers_done.get(ent)
             if done and done.get("digest") in (nb3.input_digest, gpt.input_digest) and Path(done["path"]).is_file():
+                continue
+            if library_layer := self._library_alpha(ent):
+                sha = sha256_file(library_layer)
+                layers_done[ent] = {"path": str(library_layer), "sha256": sha, "digest": nb3.input_digest,
+                                    "backend": "library"}
+                self._upd(sid, "keyframe", data={**self._get(sid, "keyframe").data, "layers": layers_done})
                 continue
             paths = self._generate_still(sid, "keyframe", nb3, None, transparent=True, layer=ent)
             backend, layer_digest = "ego_ui", nb3.input_digest
@@ -1013,6 +1065,10 @@ class EpisodeRunner:
             if plate and (not hit or hit[1] != kf.sha256):
                 approve(self.episode.dir, sid, Path(kf.outputs[0]))
             self._upd(sid, "qa", status="skipped" if plate else "done", digest=kf.sha256, reason=None)
+            return
+        if self.config.preview_unapproved and self.config.tier == "draft" and kf.outputs:
+            self._upd(sid, "qa", status="skipped", digest=kf.sha256,
+                      reason=f"preview of unapproved {Path(kf.outputs[0]).name}")
             return
         self._block(sid, "qa", f"waiting for review: gflow-next review approve {sid}", status="waiting_review")
 

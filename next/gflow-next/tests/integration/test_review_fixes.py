@@ -356,3 +356,21 @@ def test_N4_reconcile_unknown_shot_is_a_clean_error(harness: Harness):
     h.run(h.config("d"))
     out = cli("x", "reconcile", "d", "s99", "video", "--not-sent", "--root", h.root)
     assert out.exit_code == 1 and "no shot s99" in out.output and not isinstance(out.exception, KeyError)
+
+
+def test_manual_reconcile_registers_every_take_of_an_x2_submit(harness: Harness):
+    """L1 sh020: an x2 draft video was ambiguous; both takes found in Flow must be registered."""
+    h = harness
+    draft_approved(h)
+    h.generation.behaviors["s03-video"] = ["accepted_no_output"]
+    h.run(final(h))
+    takes = []
+    for n in (1, 2):
+        take = h.root / f"take{n}.mp4"
+        take.write_bytes(f"found {n}".encode())
+        takes += ["--artifact", take]
+    out = cli("x", "reconcile", "f", "s03", "video", *takes, "--credits", "0", "--media-id", "m-1",
+              "--media-id", "m-2", "--root", h.root)
+    assert out.exit_code == 0, out.output
+    st = RunStore(h.root, "f").step("s03", "video")
+    assert st.status == "done" and len(st.outputs) == 2, st

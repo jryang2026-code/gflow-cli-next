@@ -65,6 +65,7 @@ async function preparePrompt(page, prompt, characters, images) {
     await page.keyboard.press("End");
     await page.keyboard.insertText(" ");
   }
+  prompt = prompt.trim();  // a trailing newline would paste an empty paragraph (L1)
   await page.keyboard.paste(prompt);
   for (const image of images) {
     await click(page, ADD_REF, "Open image reference picker");
@@ -76,7 +77,9 @@ async function preparePrompt(page, prompt, characters, images) {
       id: node.getAttribute("data-entity-id"), name: node.innerText.trim(),
     }));
     const chips = target.closest("flow-prompt-box").querySelectorAll(".chip-image-wrapper img");
-    const textOk = target.innerText.endsWith(prompt.trim()) || target.textContent.endsWith(prompt.trim());
+    // Paragraph breaks read back as one or more newlines; compare line by line, ignoring blank lines.
+    const norm = text => text.replace(/\s*\n\s*/g, "\n").trim();
+    const textOk = norm(target.innerText).endsWith(norm(prompt)) || target.textContent.endsWith(prompt.trim());
     return textOk && JSON.stringify(mentions) === JSON.stringify(characters) &&
       chips.length === characters.length + imageCount;
   }, { editor: EDITOR, prompt, characters, imageCount: images.length });
@@ -103,7 +106,37 @@ async function verifyReferences(page, projectId, characters, images) {
       return image?.getAttribute("src")?.split(/[=?]/, 1)[0] ?? null;
     });
   }
+  for (const ref of freshUploads(images)) await awaitPickerIndex(page, projectId, ref.name);
   await allMedia(page, projectId);
+}
+
+// An image uploaded moments ago is in the grid but not yet in the composer's asset picker (L1: the
+// picker answered "未找到资源" until the page was reloaded about a minute later).
+function freshUploads(images) {
+  return images.filter(image => image.cached_upload && !image.cache_hit && image.name);
+}
+
+async function awaitPickerIndex(page, projectId, name, timeout = 120000) {
+  const field = '.cdk-overlay-pane input[aria-label="搜索资源"], .cdk-overlay-pane input[aria-label="Search assets"]';
+  const options = ".cdk-overlay-pane [role=option], .cdk-overlay-pane .asset-item";
+  const deadline = Date.now() + timeout;
+  for (let round = 0; ; round++) {
+    if (round) {
+      await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
+    }
+    await ready(page, projectId);
+    await click(page, ADD_REF, "Open image reference picker");
+    await wait(page, field, 10000);
+    await page.fill(field, name);
+    const found = await page.waitForFunction(pickerMatches, { options, name, thumbnail: null }, { timeout: 8000 })
+      .then(() => true, () => false);
+    await page.keyboard.press("Escape");
+    if (found) return;
+    if (Date.now() > deadline) {
+      throw new FlowError("picker_stale", "The uploaded reference never appeared in the asset picker.");
+    }
+    await page.waitForTimeout(10000);
+  }
 }
 
 async function loadGate(file, projectId) {
@@ -190,6 +223,18 @@ function resultSelector(tag, result) {
   return `${GRID} ${parent}[${result.attribute}=${css(result.src)}]`;
 }
 
+// New generations are prepended to the grid. Older media that scroll into the virtual grid window
+// later (L1: sh020 saw 3 "new" videos for x2) sit below the first tile seen before the submit, so only
+// the leading run of unseen tiles can be this submit's results.
+function newResults(previous, media) {
+  const lead = [];
+  for (const item of media) {
+    if (previous.has(item.src)) break;
+    lead.push(item);
+  }
+  return lead.filter(item => item.loaded);
+}
+
 async function findResults(page, projectId, before, timings, { count, tag, route, timeout }) {
   const deadline = Date.now() + timeout;
   const start = performance.now();
@@ -203,7 +248,7 @@ async function findResults(page, projectId, before, timings, { count, tag, route
         acknowledgedAt = performance.now();
         timings.submit_ack = Math.round(acknowledgedAt - start) / 1000;
       }
-      const candidates = state.media.filter(item => item.loaded && !previous.has(item.src));
+      const candidates = newResults(previous, state.media);
       if (candidates.length > count) throw new FlowError("ambiguous_result", "Flow displayed more new media than requested.");
       if (candidates.length === count) {
         const results = [];
