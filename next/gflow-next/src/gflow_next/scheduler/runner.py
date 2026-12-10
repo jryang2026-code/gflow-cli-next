@@ -1155,7 +1155,13 @@ class EpisodeRunner:
                 self.lane.report(True)
         credits = quote.get("credits")
         if abnormal or quote.get("status") != "ok" or type(credits) is not int or credits <= 0:
-            self._block(sid, "video", f"Omni quote unavailable: {quote.get('message') or quote.get('code')}")
+            detail = f" ({quote['detail']})" if quote.get("detail") else ""
+            self._block(sid, "video", f"Omni quote unavailable: {quote.get('message') or quote.get('code')}{detail}")
+        expected = int(route.estimated_cost.amount or 0)
+        if credits != expected:
+            # L1 final: a price that is not the registry's means the settings drifted or Flow changed its
+            # pricing. Stop before any credit is spent; a human updates the registry or the settings.
+            self._block(sid, "video", f"Omni quote {credits} != expected {expected}; not submitted")
         try:
             return self._port_submit(sid, "video", route, inputs, op="video", quoted=credits)
         except NeedsUi as exc:

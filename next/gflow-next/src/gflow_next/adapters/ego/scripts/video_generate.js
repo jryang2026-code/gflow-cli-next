@@ -10,6 +10,15 @@ function durationPattern(duration) {
   return new RegExp(`^${duration}\\s*(?:秒|s|sec(?:onds?)?)(?:$|\\n)`, "i");
 }
 
+// Key presses that move the slider from its position to `duration` seconds, or null when out of range.
+// The shown seconds and the position differ by a fixed offset (3 s at position 0).
+function sliderSteps(bounds, shown, duration) {
+  if (!Number.isFinite(shown) || !bounds.step) return null;
+  const target = bounds.value + (duration - shown) / bounds.step;
+  if (!Number.isInteger(target) || target < bounds.min || target > bounds.max) return null;
+  return target - bounds.value;
+}
+
 async function videoSettings(page, params) {
   await click(page, SETTINGS, "Open Flow video settings");
   await choose(page, RADIO, /(?:^|\n)(视频|Video)$/i, "Select video generation mode");
@@ -20,18 +29,22 @@ async function videoSettings(page, params) {
     // Omni exposes a duration slider; the two fixed-duration Veo models expose radios.
     await choose(page, RADIO, new RegExp(`^${params.resolution}(?:$|\\n)`), "Set Omni video resolution");
     const slider = `${PANE} input[aria-label="时长"], ${PANE} input[aria-label="Duration"]`;
-    const bounds = await page.evaluate(selector => {
+    const readSlider = () => page.evaluate(({ selector, pane }) => {
       const input = document.querySelector(selector);
-      return input && { min: Number(input.min), max: Number(input.max), step: Number(input.step), value: Number(input.value) };
-    }, slider);
-    if (!bounds || params.duration < bounds.min || params.duration > bounds.max ||
-        (params.duration - bounds.min) % bounds.step) {
+      return input && { min: Number(input.min), max: Number(input.max), step: Number(input.step),
+        value: Number(input.value), text: document.querySelector(pane)?.innerText ?? "" };
+    }, { selector: slider, pane: PANE });
+    const bounds = await readSlider();
+    const steps = bounds && sliderSteps(bounds, shownSeconds(bounds.text), params.duration);
+    if (steps === null || steps === undefined) {
       throw new FlowError("settings_mismatch", "Omni does not expose the requested duration.");
     }
     await page.focus(slider);
-    const steps = (params.duration - bounds.value) / bounds.step;
     for (let index = 0; index < Math.abs(steps); index++) {
       await page.keyboard.press(steps < 0 ? "ArrowLeft" : "ArrowRight");
+    }
+    if (shownSeconds((await readSlider())?.text) !== params.duration) {
+      throw new FlowError("settings_mismatch", "Omni did not show the requested duration.");
     }
   } else {
     await choose(page, RADIO, durationPattern(params.duration), "Set Veo video duration");

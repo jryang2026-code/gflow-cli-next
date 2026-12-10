@@ -212,7 +212,7 @@ class FakeNb3:
         self.calls: list[dict[str, Any]] = []
         self.video_calls: list[dict[str, Any]] = []
         self.edit_calls: list[dict[str, Any]] = []
-        self.omni_quote = 33
+        self.omni_quote: int | None = None  # None: Flow's price, 3 credits a second up to 10 s
         self.lock = threading.Lock()
         self.flight = flight
 
@@ -282,7 +282,8 @@ class FakeNb3:
         self.video_calls.append({"mode": mode, **options})
         if options.get("quote_only"):
             assert options["model"] == "omni"
-            return {"status": "ok", "credits": self.omni_quote, "phase": "not_sent"}
+            credits = self.omni_quote if self.omni_quote is not None else 3 * int(options["duration"])
+            return {"status": "ok", "credits": credits, "phase": "not_sent"}
         assert options["model"] == "lp"
         if mode == "ingredients":
             assert options["duration"] == 8

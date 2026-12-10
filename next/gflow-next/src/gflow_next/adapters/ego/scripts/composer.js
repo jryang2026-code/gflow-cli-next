@@ -19,6 +19,13 @@ async function applyModel(page, model) {
   await choose(page, MENU_RADIO, new RegExp(`^(?:🍌\\s*)?${exact(model).source.slice(1, -1)}(?:$|\\n)`, "i"), "Select requested Flow model");
 }
 
+// Omni's duration slider holds a position (0..12 for 3..15 s), not seconds (L1 final: value 8 was 11 s,
+// quoted 36). Seconds are read from the label the panel shows next to it.
+function shownSeconds(text) {
+  const match = String(text ?? "").match(/(?:时长|Duration)\s*\n\s*(\d+)\s*(?:秒|s|sec(?:onds?)?)(?:\s|$)/i);
+  return match ? Number(match[1]) : null;
+}
+
 async function composerReadback(page) {
   return page.evaluate(({ pane, model }) => {
     const root = document.querySelector(pane);
@@ -28,10 +35,10 @@ async function composerReadback(page) {
       aspect: [...root.querySelectorAll("button[aria-label]")].map(e => e.getAttribute("aria-label"))
         .find(label => /^(宽高比|Aspect ratio)[:：]/i.test(label))?.replace(/^(宽高比|Aspect ratio)[:：]\s*/i, ""),
       selected: [...root.querySelectorAll('button[aria-checked="true"]')].map(e => e.innerText.trim()),
-      duration: Number(root.querySelector('input[aria-label="时长"], input[aria-label="Duration"]')?.value),
+      durationText: root.innerText,
       quote: root.querySelector("flow-credit-cost-label.settings-credit-cost")?.innerText.trim(),
     };
-  }, { pane: PANE, model: MODEL });
+  }, { pane: PANE, model: MODEL }).then(values => values && { ...values, duration: shownSeconds(values.durationText) });
 }
 
 async function readComposerQuote(page, params, fields, verify, trigger = SETTINGS) {

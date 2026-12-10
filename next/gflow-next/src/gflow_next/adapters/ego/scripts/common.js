@@ -334,6 +334,8 @@ async function searchMedia(page, projectId, name) {
   return previous;
 }
 
+const PICKER_SEARCH_ATTEMPTS = 7;
+
 function pickerMatches({ options, name, thumbnail }) {
   const matches = [...document.querySelectorAll(options)].flatMap((node, index) => {
     if (!node.checkVisibility() || !(node.getAttribute("aria-label") === name ||
@@ -346,12 +348,22 @@ function pickerMatches({ options, name, thumbnail }) {
 
 async function mediaPickerChoose(page, name, confirmSelection = true, thumbnail = null) {
   const field = '.cdk-overlay-pane input[aria-label="搜索资源"], .cdk-overlay-pane input[aria-label="Search assets"]';
-  if (await page.evaluate(selector => Boolean(document.querySelector(selector)?.checkVisibility()), field)) {
-    await page.fill(field, name);
-  }
   const options = ".cdk-overlay-pane [role=option], .cdk-overlay-pane .asset-item";
   const args = { options, name, thumbnail };
-  await page.waitForFunction(pickerMatches, args, { timeout: 8500 });
+  // L1 final sh070: a frame uploaded minutes earlier (a cache hit, so no index wait) was still missing
+  // from the frame picker's search for ~1 minute. Search again before giving up.
+  for (let attempt = 0; ; attempt++) {
+    const searchable = await page.evaluate(selector => Boolean(document.querySelector(selector)?.checkVisibility()), field);
+    if (searchable) {
+      await page.fill(field, "");
+      await page.fill(field, name);
+    }
+    const found = await page.waitForFunction(pickerMatches, args, { timeout: 8500 }).then(() => true, () => false);
+    if (found) break;
+    if (!searchable || attempt >= PICKER_SEARCH_ATTEMPTS - 1) {
+      throw new FlowError("picker_stale", "Flow's media picker did not list the uploaded media.");
+    }
+  }
   const matches = await page.evaluate(pickerMatches, args);
   if (matches?.length !== 1) throw new FlowError("ambiguous_reference", "Flow exposes multiple media with this title.");
   await click(page, `css=${options} >> nth=${matches[0]}`, "Select verified project media");

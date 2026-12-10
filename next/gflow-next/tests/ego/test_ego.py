@@ -356,3 +356,35 @@ def test_only_the_leading_unseen_tiles_count_as_new_results():
     """
     subprocess.run(["node", "--input-type=module"], input=source, text=True, check=True)
     assert "const candidates = newResults(previous, state.media);" in composer
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node for SDK script contract tests")
+def test_omni_duration_is_set_and_read_in_shown_seconds_not_slider_position():
+    """L1 final: the slider value is a position (0..12 = 3..15 s); value 8 showed 11 s and quoted 36."""
+    scripts = Path(__file__).parents[2] / "src/gflow_next/adapters/ego/scripts"
+    composer = (scripts / "composer.js").read_text()
+    video = (scripts / "video_generate.js").read_text()
+    source = composer[composer.index("function shownSeconds"):composer.index("async function composerReadback")]
+    source += video[video.index("function sliderSteps"):video.index("async function videoSettings")] + """
+      function requireTrue(test, label) { if (!test) throw Error("mismatch: " + label); }
+      const panel = "Omni 1.2 Flash\\n360p\\n720p\\n时长\\n11 秒\\nx1\\nx2\\n生成将消耗 36 个点数";
+      requireTrue(shownSeconds(panel) === 11, "label seconds");
+      requireTrue(shownSeconds("Duration\\n8 s\\nx1") === 8, "english label");
+      requireTrue(shownSeconds("x1 x2") === null, "no label");
+      const bounds = { min: 0, max: 12, step: 1, value: 8 };
+      requireTrue(sliderSteps(bounds, 11, 8) === -3, "11 s -> 8 s is three left");
+      requireTrue(sliderSteps(bounds, 11, 15) === 4, "to the top");
+      requireTrue(sliderSteps(bounds, 11, 2) === null, "below range");
+      requireTrue(sliderSteps(bounds, null, 8) === null, "unknown label");
+    """
+    subprocess.run(["node", "--input-type=module"], input=source, text=True, check=True)
+    assert "shownSeconds(values.durationText)" in composer
+
+
+def test_media_picker_searches_again_before_failing():
+    """L1 final sh070: the frame picker listed a cached upload only about a minute later."""
+    common = (Path(__file__).parents[2] / "src/gflow_next/adapters/ego/scripts/common.js").read_text()
+    choose = common[common.index("async function mediaPickerChoose"):]
+    choose = choose[:choose.index("\n}\n")]
+    assert "PICKER_SEARCH_ATTEMPTS = 7" in common
+    assert "for (let attempt = 0; ; attempt++)" in choose and 'FlowError("picker_stale"' in choose

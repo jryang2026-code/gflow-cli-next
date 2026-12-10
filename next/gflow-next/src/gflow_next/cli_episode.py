@@ -314,10 +314,12 @@ def export(episode: str | None) -> None:
         old = read_json(manifest) if manifest.is_file() else {}
         copies = {}
         count = 0
+        lines, missing, unapproved = [], [], []
         for shot in ep.shots:
             sid = shot["id"]
             keyframe = approved_take(ep.dir, sid)
             if not keyframe:
+                unapproved.append(sid)
                 continue
             path, sha = keyframe
             ext = ".jpg" if path.suffix.lower() in {".jpg", ".jpeg"} else ".png"
@@ -327,7 +329,11 @@ def export(episode: str | None) -> None:
                 if video and read_meta(video[0]).get("keyframe_sha256") == sha:
                     copies[f"work/clips/{sid}.mp4"] = video[0]
                     count += 1
+                    # REVIEW2 F4: say which cut each clip is; an approved draft clip is never silent.
+                    lines.append(f"{sid}: {stage} {video[0].name}" + (" (approved draft clip)" if stage == "vd" else ""))
                     break
+            else:
+                missing.append(sid)
         for relative, path in copies.items():
             atomic_copy_file(path, ep.dir / relative)
         for relative in old.keys() - copies.keys():
@@ -335,6 +341,12 @@ def export(episode: str | None) -> None:
             if stale.resolve().is_relative_to(ep.dir / "work") and stale.is_file() and sha256_file(stale) == old[relative]:
                 stale.unlink()
         atomic_write_json(manifest, {rel: sha256_file(src) for rel, src in copies.items()})
+    for line in lines:
+        click.echo(line)
+    if missing:
+        click.echo(f"no approved clip: {', '.join(missing)} (keyframe only)")
+    if unapproved:
+        click.echo(f"not exported: {', '.join(unapproved)} (no approved keyframe)")
     click.echo(f"Exported {count} approved clips to {ep.dir / 'work'}")
 
 

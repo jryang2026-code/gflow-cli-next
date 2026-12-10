@@ -73,16 +73,24 @@ def test_episode_workflow_chooses_fixes_quotes_and_exports(wired: Harness, monke
     assert draft.exit_code == 0, draft.output
     assert h.nb3.video_calls[-1]["count"] == 3 and "_fix_t01.jpg" in str(h.nb3.video_calls[-1]["start"])
     assert invoke("review", "approve", "s02", "--stage", "vd", "--take", "t02").exit_code == 0
+    early = invoke("export")  # REVIEW2 F4: an approved draft clip is exported, and says so
+    assert early.exit_code == 0 and "s02: vd " in early.output and "_vd_t02.mp4" in early.output, early.output
 
-    rejected = invoke("final", *args, "--max-credits", "32")
+    rejected = invoke("final", *args, "--max-credits", "26")
     assert rejected.exit_code == 2 and "budget" in rejected.output and not h.generation.submits, rejected.output
+    h.nb3.omni_quote = 33  # L1 final: a quote that is not the registry price stops before any submit
+    off = invoke("final", *args, "--max-credits", "40")
+    assert off.exit_code == 2 and "quote 33 != expected 27" in off.output and not h.generation.submits, off.output
+    h.nb3.omni_quote = None
     result = invoke("final", *args, "--max-credits", "40")
     assert result.exit_code == 0, result.output
-    assert h.generation.submits[-1]["max_credits"] == h.nb3.omni_quote
+    assert h.generation.submits[-1]["max_credits"] == 27
     assert h.nb3.video_calls[-1]["quote_only"] and h.nb3.video_calls[-1]["duration"] == 9
     record = read_json(h.episode.dir / "approved.json")["s02"]
     assert "_fix_" in record["kf"]["take"] and "_vf_" in record["vf"]["take"]
-    assert invoke("export").exit_code == 0
+    exported = invoke("export")
+    assert exported.exit_code == 0 and "s02: vf " in exported.output, exported.output
+    assert "not exported: s01" in exported.output  # the other shots are listed, not silently skipped
     assert (h.episode.dir / "work/keyframes/s02.jpg").is_file()
     assert (h.episode.dir / "work/clips/s02.mp4").is_file()
 
