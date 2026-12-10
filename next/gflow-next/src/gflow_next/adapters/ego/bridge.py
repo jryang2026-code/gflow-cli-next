@@ -17,7 +17,7 @@ from ...jsonio import atomic_write_json, read_json
 OPERATIONS = frozenset({
     "page_state", "project_snapshot", "ensure_media", "character_upsert",
     "collection_upsert", "style_memory_upsert", "nb3_generate", "nb3_edit",
-    "video_generate", "tool_quote", "finish",
+    "video_generate", "video_transform", "upscale", "tool_quote", "finish",
 })
 
 
@@ -71,7 +71,7 @@ class SdkBridge:
             raise ValueError(f"unknown Ego operation: {script}")
         scripts = resources.files(__package__).joinpath("scripts")
         common = scripts.joinpath("common.js").read_text(encoding="utf-8")
-        if script in {"nb3_generate", "nb3_edit", "video_generate", "tool_quote"}:
+        if script in {"nb3_generate", "nb3_edit", "video_generate", "video_transform", "upscale", "tool_quote"}:
             common += "\n" + scripts.joinpath("composer.js").read_text(encoding="utf-8")
         operation = scripts.joinpath(f"{script}.js").read_text(encoding="utf-8")
         session_path = self.state_dir / "space.json"

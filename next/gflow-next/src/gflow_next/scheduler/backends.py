@@ -63,7 +63,7 @@ def from_mapping(job_id: str, attempt_id: str, data: Mapping[str, Any], *, backe
 
 
 def from_ego(job_id: str, attempt_id: str, receipt: Mapping[str, Any], output: Path, *,
-             op: str = "image", model: str = "flow_nano_banana_3") -> SubmitReceipt:
+             op: str = "image", model: str = "flow_nano_banana_3", expected: int = 0) -> SubmitReceipt:
     """An Ego nb3_generate receipt -> SubmitReceipt (phase completed is reported as accepted + outputs)."""
     status = receipt.get("status")
     phase = str(receipt.get("phase") or "unknown")
@@ -91,8 +91,8 @@ def from_ego(job_id: str, attempt_id: str, receipt: Mapping[str, Any], output: P
         next_action=next_action, model_id=model, project_id=receipt.get("project_id"),
         media_ids=list(receipt.get("media_ids") or ([str(receipt["media_id"])] if receipt.get("media_id") else [])),
         outputs=outputs,
-        quoted_credits=receipt.get("credits"), expected_credits=0, max_credits=0, error=error,
+        quoted_credits=receipt.get("credits"), expected_credits=expected, max_credits=expected, error=error,
         raw={k: v for k, v in receipt.items() if k in ("status", "code", "message", "phase", "timings_s",
                                                        "credits", "media_id", "upload_cache_hits",
-                                                       "abnormal_activity", "detail")},  # lane.looks_abnormal reads it
+                                                       "abnormal_activity", "detail", "history_parent", "history_key")},  # lane.looks_abnormal reads it
     )

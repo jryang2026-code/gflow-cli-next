@@ -218,6 +218,9 @@ const AGENT = 'button[aria-label="Flow 智能体"], button[aria-label="Flow Agen
 const AGENT_PANEL = "flow-agent-panel";
 const AGENT_SETTINGS = 'button[aria-label="智能体设置"], button[aria-label="Agent settings"]';
 const MEMORY_CARD = "flow-memory-section > flow-project-brief-card";
+const MEMORY_TITLE = 'input.card-title:is([aria-label="记忆标题"], [aria-label="Memory title"])';
+const MEMORY_DESCRIPTION = "textarea.card-description";
+const MEMORY_SWITCH = '[role="switch"][aria-checked]';
 
 function tileSelector(label, tag) {
   return `${GRID}[aria-label=${css(label)}] ${tag}`;
@@ -511,14 +514,12 @@ function memoryEntries(payload) {
 }
 
 async function memoryCards(page) {
-  return page.evaluate(selector => [...document.querySelectorAll(selector)].map((card, index) => ({
-    index,
-    name: card.querySelector("input.card-title")?.value ?? "",
-    // Long descriptions collapse into a read-only preview until "expand" swaps in the textarea.
-    description: card.querySelector("textarea.card-description")?.value ??
+  return page.evaluate(({ cards, title, description, toggle }) => [...document.querySelectorAll(cards)].map(card => ({
+    name: card.querySelector(title)?.value ?? "",
+    description: card.querySelector(description)?.value ??
       card.querySelector(".description-preview")?.textContent ?? "",
-    enabled: card.querySelector('[role="switch"]')?.getAttribute("aria-checked") === "true",
-  })), MEMORY_CARD);
+    enabled: card.querySelector(toggle)?.getAttribute("aria-checked") === "true",
+  })), { cards: MEMORY_CARD, title: MEMORY_TITLE, description: MEMORY_DESCRIPTION, toggle: MEMORY_SWITCH });
 }
 
 function bindMemoryIds(cards, entries) {

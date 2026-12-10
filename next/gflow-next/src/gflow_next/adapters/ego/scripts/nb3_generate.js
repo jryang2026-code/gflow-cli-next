@@ -30,6 +30,20 @@ function originalOptionPattern(resolution) {
   return new RegExp(`(?:^|\\s)${resolution}\\s+(?:原始大小|Original size)`, "i");
 }
 
+const INFO = 'button[aria-label="显示资源信息"], button[aria-label="Show asset info"], button[aria-label="Show media info"]';
+
+async function verifyOriginalThinking(page, thinking) {
+  await click(page, INFO, "Read actual image thinking level");
+  const value = await page.evaluate(() => [...document.querySelectorAll(".metadata-row")]
+    .map(row => [...row.children].map(child => child.innerText.trim()))
+    .find(([label]) => /^(思考等级|Thinking level)$/i.test(label))?.[1]);
+  await page.keyboard.press("Escape");
+  if (!value || !THOUGHT_LABELS[thinking].test(value)) {
+    throw new FlowError("settings_mismatch", "The completed image does not report the requested thinking level.");
+  }
+  return value;
+}
+
 async function operation({ params, page, timings, fields }) {
   const { project_id: projectId, prompt, characters, images } = params;
   if (!params.quote_only) guardSubmission((await loadGate(params.gate, projectId)).state);
@@ -50,6 +64,10 @@ async function operation({ params, page, timings, fields }) {
   await measure(timings, "download", async () => {
     for (const [index, result] of results.entries()) {
       await ready(page, projectId, `/edit/${result.id}`, DOWNLOAD);
+      if (params.thinking) {
+        fields.actual_thinking ??= [];
+        fields.actual_thinking.push(await verifyOriginalThinking(page, params.thinking));
+      }
       await menuDownload(page, params.outputs[index], originalOptionPattern(params.resolution));
     }
   });

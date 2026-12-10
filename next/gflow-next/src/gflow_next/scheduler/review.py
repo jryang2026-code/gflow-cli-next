@@ -61,14 +61,19 @@ VIDEO_SAMPLES = (0.0, 0.35, 0.7, 0.97)  # fractions of the clip: the first frame
 
 
 def _video_thumbnail(path: Path) -> Image.Image:
-    """2x2 grid of frames sampled across the clip, so motion and drift are visible on the sheet."""
+    return video_frames(path, VIDEO_SAMPLES, size=THUMB, columns=2)
+
+
+def video_frames(path: Path, fractions: tuple[float, ...], *, size: tuple[int, int], columns: int) -> Image.Image:
+    """Sample evenly sized cells across a clip."""
     duration = float(subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
         capture_output=True, check=True, timeout=10, text=True,
     ).stdout.strip() or 0)
-    cell = (THUMB[0] // 2, THUMB[1] // 2)
-    grid = Image.new("RGB", THUMB, (220, 220, 220))
-    for i, fraction in enumerate(VIDEO_SAMPLES):
+    rows = -(-len(fractions) // columns)
+    cell = (size[0] // columns, size[1] // rows)
+    grid = Image.new("RGB", size, (220, 220, 220))
+    for i, fraction in enumerate(fractions):
         data = subprocess.run(
             ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, duration * fraction):.2f}", "-i", str(path),
              "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
@@ -76,7 +81,7 @@ def _video_thumbnail(path: Path) -> Image.Image:
         ).stdout
         with Image.open(io.BytesIO(data)) as frame:
             grid.paste(ImageOps.pad(frame.convert("RGB"), cell, color=(220, 220, 220)),
-                       ((i % 2) * cell[0], (i // 2) * cell[1]))
+                       ((i % columns) * cell[0], (i // columns) * cell[1]))
     return grid
 
 

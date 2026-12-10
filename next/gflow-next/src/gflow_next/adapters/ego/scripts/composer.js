@@ -53,9 +53,7 @@ async function readComposerQuote(page, params, fields, verify, trigger = SETTING
   fields.credits = quoteAmount(values.quote);
   await page.keyboard.press("Escape");
   if (fields.credits === null) throw new FlowError("quote_unknown", "Flow did not expose a numeric credit quote.");
-  if (!params.quote_only && fields.credits !== 0) {
-    throw new FlowError("quote_nonzero", "Flow must explicitly quote zero credits.");
-  }
+  if (!params.quote_only) requireQuote(params, fields.credits);
 }
 
 async function clearPrompt(page) {
@@ -172,14 +170,29 @@ async function submitAvailable(page, selector = SUBMIT) {
   }, selector);
 }
 
-async function journaledSubmit(params, page, fields, accept, { selector = SUBMIT, suffix = "" } = {}) {
+function requireQuote(params, quote) {
+  const expected = params.expected_credits ?? 0;
+  const limit = params.max_credits ?? 0;
+  if (!Number.isSafeInteger(quote) || quote < 0) {
+    throw new FlowError("quote_unknown", "Flow did not expose a numeric credit quote.");
+  }
+  if (quote !== expected) {
+    const message = expected === 0 ? "Flow must explicitly quote zero credits."
+      : `Flow quote ${quote} != expected ${expected}; not submitted.`;
+    throw new FlowError(expected === 0 ? "quote_nonzero" : "quote_mismatch", message);
+  }
+  if (!Number.isSafeInteger(limit) || quote > limit) {
+    throw new FlowError("credit_cap", "Flow quote exceeds the reserved credit limit.");
+  }
+}
+
+async function journaledSubmit(params, page, fields, accept, { selector = SUBMIT, suffix = "", dispatch = null } = {}) {
   const { project_id: projectId, checkpoint, gate } = params;
   const { ledger, state } = await loadGate(gate, projectId);
   guardSubmission(state);
   await assertProject(page, projectId, suffix);
-  if (fields.credits !== 0 || params.quote_only) {
-    throw new FlowError("quote_unknown", "Submission needs an explicit zero-credit quote.");
-  }
+  if (params.quote_only) throw new FlowError("quote_only", "Quote-only mode cannot submit.");
+  requireQuote(params, fields.credits);
   if (await activityShown(page)) throw new FlowError("unusual_activity", "Flow is displaying an unusual activity warning.");
   await wait(page, selector);
   const availability = await submitAvailable(page, selector);
@@ -187,12 +200,13 @@ async function journaledSubmit(params, page, fields, accept, { selector = SUBMIT
   if (!availability.enabled) {
     throw new FlowError("submit_disabled", availability.reason ?? "Flow did not enable the generation control.");
   }
-  const sending = { project_id: projectId, phase: "sending", credits: 0, media_id: null };
+  const sending = { project_id: projectId, phase: "sending", credits: fields.credits, media_id: null };
   await writeJson(checkpoint, sending);
   ledger[projectId] = state;
   Object.assign(state, { count: (state.count ?? 0) + 1, last_at: Date.now(), pending: checkpoint });
   await writeJson(gate, ledger);
-  await page.click(selector, { label: "Submit zero credit generation" });
+  if (dispatch) await dispatch();
+  else await page.click(selector, { label: "Submit quoted Flow operation" });
   const results = await accept();
   fields.media_id = results[0].id;
   fields.media_ids = results.map(result => result.id);
@@ -282,16 +296,58 @@ async function findResults(page, projectId, before, timings, { count, tag, route
   }
 }
 
-async function menuDownload(page, output, pattern, trigger = DOWNLOAD) {
+async function downloadOption(page, pattern, trigger = DOWNLOAD) {
   const menu = '[role="menuitem"]';
   await click(page, trigger, "Open original download options");
   await page.waitForFunction(({ menu, source, flags }) => [...document.querySelectorAll(menu)]
     .some(e => e.checkVisibility() && new RegExp(source, flags).test(e.innerText ?? "")),
   { menu, source: pattern.source, flags: pattern.flags }, { timeout: 8000 });
-  const original = await select(page, menu, pattern);
-  const pending = page.waitForEvent("download", { timeout: 40000 });
+  return select(page, menu, pattern);
+}
+
+async function saveDownload(page, selector, output, timeout = 40000) {
+  const pending = page.waitForEvent("download", { timeout });
   pending.catch(() => {});
-  await click(page, original, "Download original generated media");
+  await click(page, selector, "Download generated Flow media");
   const download = await pending;
   await download.saveAs(output);
+}
+
+
+async function menuDownload(page, output, pattern, trigger = DOWNLOAD) {
+  await saveDownload(page, await downloadOption(page, pattern, trigger), output);
+}
+
+const HISTORY_VIDEO = ".editor-history-container .history-step flow-video-tile img.thumbnail";
+const ACTIVE_VIDEO = "video.video-canvas";
+
+function historyKey(url) {
+  return crypto.createHash("sha256").update(url.split(/[=?]/, 1)[0]).digest("hex");
+}
+
+async function videoEditorState(page) {
+  return page.evaluate(({ history, player }) => {
+    const video = document.querySelector(player);
+    return {
+      thumbnails: [...document.querySelectorAll(history)].filter(node => node.complete && node.naturalWidth)
+        .map(node => node.getAttribute("src")),
+      duration: video?.duration || null,
+      id: (video?.currentSrc || video?.src || "").match(/\/video\/([0-9a-f-]{36})(?:[/?#]|$)/i)?.[1] ?? null,
+    };
+  }, { history: HISTORY_VIDEO, player: ACTIVE_VIDEO });
+}
+
+async function selectHistoryVideo(page, params) {
+  if (!params.history_key) return;
+  const state = await videoEditorState(page);
+  if (state.id === params.source) return;
+  const items = await page.evaluate(selector => [...document.querySelectorAll(selector)]
+    .map(node => node.getAttribute("src")).filter(Boolean), HISTORY_VIDEO);
+  const matches = items.filter(url => historyKey(url) === params.history_key);
+  if (matches.length !== 1) throw new FlowError("history_missing", "The selected history video could not be isolated.");
+  await click(page, `${HISTORY_VIDEO}[src=${css(matches[0])}]`, "Open selected video history take");
+  await page.waitForFunction(({ player, id }) => {
+    const video = document.querySelector(player);
+    return (video?.currentSrc || video?.src || "").includes(`/video/${id}`);
+  }, { player: ACTIVE_VIDEO, id: params.source }, { timeout: 12000 });
 }

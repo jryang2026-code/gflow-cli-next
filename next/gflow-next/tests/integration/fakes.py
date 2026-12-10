@@ -212,7 +212,9 @@ class FakeNb3:
         self.calls: list[dict[str, Any]] = []
         self.video_calls: list[dict[str, Any]] = []
         self.edit_calls: list[dict[str, Any]] = []
-        self.omni_quote: int | None = None  # None: Flow's price, 3 credits a second up to 10 s
+        self.upscale_calls: list[dict[str, Any]] = []
+        self.video_edit_calls: list[dict[str, Any]] = []
+        self.omni_quote: int | None = None  # None: Flow's price (matches expected_credits)
         self.lock = threading.Lock()
         self.flight = flight
 
@@ -280,19 +282,68 @@ class FakeNb3:
 
     def _video(self, mode, output, options):
         self.video_calls.append({"mode": mode, **options})
-        if options.get("quote_only"):
-            assert options["model"] == "omni"
-            credits = self.omni_quote if self.omni_quote is not None else 3 * int(options["duration"])
-            return {"status": "ok", "credits": credits, "phase": "not_sent"}
-        assert options["model"] == "lp"
-        if mode == "ingredients":
-            assert options["duration"] == 8
+        model = options["model"]
+        expected = int(options.get("expected_credits") or 0)
+        if model == "omni":
+            credits = self.omni_quote if self.omni_quote is not None else expected
+            if options.get("quote_only"):
+                return {"status": "ok", "credits": credits, "phase": "not_sent"}
+            if credits != expected:
+                return {"status": "error", "code": "quote_mismatch",
+                        "message": f"Flow quote {credits} != expected {expected}; not submitted.",
+                        "phase": "not_sent", "credits": credits}
+            limit = options.get("max_credits")
+            if limit is None or credits > limit:
+                return {"status": "error", "code": "credit_cap",
+                        "message": "Flow quote exceeds the reserved credit limit.",
+                        "phase": "not_sent", "credits": credits}
+        else:
+            assert model == "lp"
+            if mode == "ingredients":
+                assert options["duration"] == 8
+            credits = 0
         outputs = [output.with_stem(f"{output.stem}-{i}") for i in range(options["count"])]
         for i, path in enumerate(outputs):
             path.write_bytes(f"fake video {output.name} {i}".encode())
-        receipt = {"status": "ok", "phase": "completed", "credits": 0,
+        receipt = {"status": "ok", "phase": "completed", "credits": credits,
                    "outputs": [str(p) for p in outputs], "media_ids": [str(uuid.uuid4()) for _ in outputs]}
         atomic_write_json(options["checkpoint"], receipt)
+        return receipt
+
+    def upscale(self, project_id, source, output, *, resolution, source_duration=None, expected_credits=0,
+                max_credits=0, quote_only=False, checkpoint=None, history_parent=None, history_key=None):
+        self.upscale_calls.append({"source": source, "resolution": resolution, "source_duration": source_duration,
+                                   "expected_credits": expected_credits, "max_credits": max_credits,
+                                   "history_parent": history_parent, "history_key": history_key})
+        if quote_only:
+            return {"status": "ok", "credits": expected_credits, "phase": "not_sent"}
+        output = Path(output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(f"fake upscale {resolution} {source}".encode())
+        receipt = {"status": "ok", "phase": "completed", "credits": expected_credits, "media_id": source,
+                   "media_ids": [source], "outputs": [str(output)]}
+        if checkpoint:
+            atomic_write_json(checkpoint, receipt)
+        return receipt
+
+    def video_transform(self, project_id, source, prompt, output, *, source_duration, extend_seconds=None,
+                        max_credits=None, quote_only=False, checkpoint=None, quote_screenshot=None,
+                        history_parent=None, history_key=None):
+        self.video_edit_calls.append({"source": source, "prompt": prompt, "source_duration": source_duration,
+                                      "extend_seconds": extend_seconds, "max_credits": max_credits,
+                                      "history_parent": history_parent, "history_key": history_key})
+        credits = max_credits or 0
+        if quote_only:
+            return {"status": "ok", "credits": credits, "phase": "not_sent"}
+        output = Path(output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(f"fake edit {prompt}".encode())
+        media = str(uuid.uuid4())
+        receipt = {"status": "ok", "phase": "completed", "credits": credits, "media_id": media,
+                   "media_ids": [media], "outputs": [str(output)],
+                   "history_parent": history_parent or source, "history_key": "a" * 64}
+        if checkpoint:
+            atomic_write_json(checkpoint, receipt)
         return receipt
 
     def nb3_edit(self, project_id, source, name, action, output, *, color, checkpoint):

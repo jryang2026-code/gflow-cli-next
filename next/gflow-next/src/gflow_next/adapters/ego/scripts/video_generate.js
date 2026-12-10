@@ -98,8 +98,8 @@ async function attachFrames(page, images, swap) {
 
 async function operation({ params, page, timings, fields }) {
   const { project_id: projectId, prompt, characters, images } = params;
-  if (!params.quote_only && params.model !== LP_MODEL) {
-    throw new FlowError("model_not_allowed", "Only Veo 3.1 Lite [Lower Priority] permits video submission.");
+  if (!params.quote_only && ![LP_MODEL, "Omni 1.2 Flash"].includes(params.model)) {
+    throw new FlowError("model_not_allowed", "Only Omni and Lower Priority Veo permit video submission.");
   }
   if (!params.quote_only) guardSubmission((await loadGate(params.gate, projectId)).state);
   await measure(timings, "project_ready", () => verifyReferences(page, projectId, characters, images));
@@ -125,7 +125,7 @@ async function operation({ params, page, timings, fields }) {
   await measure(timings, "download", async () => {
     for (const [index, result] of results.entries()) {
       await ready(page, projectId, `/edit/${result.id}`, DOWNLOAD);
-      await menuDownload(page, params.outputs[index], /(?:^|\s)720p\s+(?:原始尺寸|原始大小|Original size|原始分辨率|Original resolution)/i);
+      await menuDownload(page, params.outputs[index], new RegExp(`(?:^|\\s)${params.resolution}\\s+(?:原始尺寸|原始大小|Original size|原始分辨率|Original resolution)`, "i"));
     }
   });
   return { output: params.outputs[0], outputs: params.outputs, count: results.length };

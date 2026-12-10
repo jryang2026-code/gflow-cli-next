@@ -27,7 +27,7 @@ from ..jsonio import (
     read_json,
     sha256_file,
 )
-from ..naming import flow_character_name
+from ..naming import TAKE, flow_character_name
 from ..routing import (
     KEYFRAME_EXTERNAL,
     VIDEO_TARGET,
@@ -38,6 +38,7 @@ from ..routing import (
     route_upscale,
     route_video,
     shot_features,
+    video_credits,
 )
 from .backends import NeedsUi, Ports, from_ego, from_mapping, wants_ui
 from .lane import FlowLane, LanePaused, acquire_lane, looks_abnormal
@@ -45,7 +46,7 @@ from .ledger import BudgetExceeded, CreditLedger
 from .locks import exclusive_or_fail
 from .review import contact_sheet, legacy_approved
 from .state import STEPS, RunConfig, RunState, RunStore, StepState, now
-from .takes import approve, approved_take, is_rejected, publish_take, read_meta
+from .takes import approve, approved_take, is_rejected, publish_take, read_meta, reject
 
 SCHEDULER_VERSION = "gflow-next-scheduler/0.1.0"
 I2V_MAX_SIZE = (1920, 1080)  # Flow #719: 2K keyframes are refused as i2v first frames
@@ -154,7 +155,7 @@ class EpisodeRunner:
         self.registry = registry or load_registry(config.registry)
         pol = RoutingPolicy.load(config.policy)
         self.policy = replace(pol, quality=config.tier,
-                              upscale=None if config.tier == "draft" or config.episode_workflow else (pol.upscale or "1080p"))
+                              upscale=None if config.tier == "draft" else (pol.upscale or "1080p"))
         all_shots = {s.id: s for s in self.lib.shots.get(self.episode.episode_id, [])}
         if not all_shots:
             raise ValueError(f"library has no shots for {self.episode.episode_id}; run cards import-episode")
@@ -190,9 +191,13 @@ class EpisodeRunner:
         return self.compiler.compile(target, shot, CompileOptions(**opts), episode_id=self.episode.episode_id)
 
     def video_route(self, shot: ShotSpec):
-        if self.config.episode_workflow:
-            return episode_video(shot, self.registry, self.policy)
+        if self._uses_ego_video():
+            count = self.config.draft_count if self.config.tier == "draft" else self.config.final_variants
+            return episode_video(shot, self.registry, self.policy, count=count)
         return route_video(shot, shot_features(shot, self.lib), self.registry, self.policy)
+
+    def _uses_ego_video(self) -> bool:
+        return self.config.episode_workflow or self.ports.generation is None
 
     @cached_property
     def ledger(self) -> CreditLedger:
@@ -286,7 +291,7 @@ class EpisodeRunner:
             self._step_qa(sid, shot)
             v_out = self._step_video(sid, shot)
             self._step_upscale(sid, shot, v_out)
-            self._register_final(sid, v_out)
+            self._upd(sid, "register", status="done")
         except StepStop:
             return
         except LanePaused as exc:
@@ -299,7 +304,7 @@ class EpisodeRunner:
             self._upd(sid, name, status="failed", reason=f"{type(exc).__name__}: {exc}")
 
     def _recover_interrupted(self, sid: str) -> None:
-        for step in ("keyframe", "video", "upscale", "fix"):
+        for step in ("keyframe", "video", "upscale", "fix", "video_edit"):
             st = self._get(sid, step)
             if st.ok() or not st.attempt_id or not st.checkpoint or st.status in ("unknown", "waiting_ui"):
                 continue
@@ -317,9 +322,10 @@ class EpisodeRunner:
             elif not journal and entry.get("state") == "reserved":
                 self._release_attempt(st.attempt_id, "interrupted before sending")
                 self._reset(sid, step, "interrupted before sending")
-        st = self._get(sid, "fix")
-        if st.status == "unknown":
-            self._reconcile(sid, "fix", st)
+        for step in ("fix", "video_edit"):
+            st = self._get(sid, step)
+            if st.status == "unknown":
+                self._reconcile(sid, step, st)
 
     def _resume_submit(self, sid: str, step: str) -> None:
         st = self._get(sid, step)
@@ -355,6 +361,78 @@ class EpisodeRunner:
                 return self._settle_receipt(sid, "fix", receipt)[0]
             except NeedsUi as exc:
                 raise ValueError(str(exc)) from exc
+
+    def fix_keyframe(self, sid: str, take: Path, prompt: str) -> Path:
+        ego, project = self.ports.nb3, self.config.project_id
+        if not ego or not project or not prompt.strip():
+            raise ValueError("A Flow project and an image fix instruction are required.")
+        with exclusive_or_fail(self.store.dir / ".run.lock", f"run {self.config.run_id}"):
+            self._recover_interrupted(sid)
+            self._resume_submit(sid, "fix")
+            meta = read_meta(take)
+            self._upd(sid, "fix", digest=meta.get("input_digest"))
+            receipt = self._ego_action(sid, "fix", ".jpg", lambda out, ck: ego.nb3_generate(
+                project, prompt, out, resolution="2K", thinking="high", count=1, image_refs=[take], checkpoint=ck),
+                prompt_digest=digest(prompt), source_take=take.name)
+            return self._settle_receipt(sid, "fix", receipt)[0]
+
+    def fix_video(self, sid: str, take: Path, prompt: str) -> Path:
+        ego, project = self.ports.nb3, self.config.project_id
+        if not ego or not project or not prompt.strip() or self.config.tier != "final" or sid not in self.shots:
+            raise ValueError("A final run, Flow project and video edit instruction are required.")
+        meta = read_meta(take)
+        media = meta.get("flow_media_id")
+        if not media or meta.get("flow_project_id", project) != project:
+            raise ValueError("The source take needs a media ID in this Flow project.")
+        duration = int(meta.get("duration_s") or self.shots[sid].duration)
+        model_id = "flow_omni_1_2_flash"
+        amount = video_credits(self.registry.models[model_id], duration, "720p")
+        if amount is None:
+            raise ValueError("The registry does not have an Omni edit price.")
+        with exclusive_or_fail(self.store.dir / ".run.lock", f"run {self.config.run_id}"):
+            self._recover_interrupted(sid)
+            self._resume_submit(sid, "video_edit")
+            self._upd(sid, "video_edit", digest=digest([sha256_file(take), prompt]), model_id=model_id,
+                      data={"keyframe_sha256": meta.get("keyframe_sha256"), "duration_s": duration})
+            receipt = self._ego_action(sid, "video_edit", ".mp4", lambda out, ck: ego.video_transform(
+                project, media, prompt, out, source_duration=duration, max_credits=amount, checkpoint=ck,
+                history_parent=meta.get("history_parent"), history_key=meta.get("history_key")),
+                model=model_id, prompt_digest=digest(prompt), source_take=take.name, amount=amount)
+            return self._settle_receipt(sid, "video_edit", receipt)[0]
+
+    def retake(self, sid: str, stage: str, source: Path, note: str | None) -> RunResult:
+        step = "keyframe" if stage == "kf" else "video"
+        with exclusive_or_fail(self.store.dir / ".run.lock", f"run {self.config.run_id}"):
+            if sid not in self.shots or sid not in self.store.load().shots:
+                raise ValueError(f"{sid}: no matching shot in run {self.config.run_id}")
+            self._recover_interrupted(sid)
+            self._resume_submit(sid, step)
+            reject(self.episode.dir, sid, source, note, stage)
+            self._reset(sid, step, "QA requested a retake")
+            if step == "keyframe":
+                self._upd(sid, step, data={"force_retake": True})
+            self._validation = self._validate_library()
+            self._pipeline(sid)
+            return self.finish()
+
+    def upscale_approved(self, sid: str, take: Path) -> Path | None:
+        """Use the final run's cap and lock; the caller holds the run lock."""
+        if self.config.tier != "final" or sid not in self.shots:
+            return None
+        self._recover_interrupted(sid)
+        source = self._get(sid, "video")
+        if not source.outputs or not self._take_belongs_to_run(sid, take, source):
+            return None
+        self._step_upscale(sid, self.shots[sid], source)
+        self._upd(sid, "register", status="done")
+        self.finish()
+        outputs = self._get(sid, "upscale").outputs
+        return Path(outputs[0]) if outputs else None
+
+    def _take_belongs_to_run(self, sid: str, take: Path, video: StepState) -> bool:
+        return read_meta(take).get("run_id") == self.config.run_id or any(
+            str(take) in output_paths for output_paths in (video.outputs, self._get(sid, "video_edit").outputs)
+        )
 
     def reconcile_manually(self, sid: str, step: str, artifacts: Path | list[Path] | None,
                            credits: int | None, media: list[str]) -> None:
@@ -453,11 +531,17 @@ class EpisodeRunner:
             return
         assert cp is not None
         dg = digest({"prompt": cp.input_digest, "model": route.model_id, "refs": [r.sha256 for r in cp.refs]})
-        if self._adopt_approved(sid, dg) or self._fresh(sid, "keyframe", dg):
+        st = self._get(sid, "keyframe")
+        approval = approved_take(self.episode.dir, sid)
+        force_retake = st.data.get("force_retake") and (
+            not approval or (str(approval[0]) not in st.outputs and read_meta(approval[0]).get("source_take") is None)
+        )
+        if (not force_retake and self._adopt_approved(sid, dg)) or self._fresh(sid, "keyframe", dg):
             return
-        if self.config.episode_workflow and self.config.tier == "final":
-            self._block(sid, "keyframe", "approve a matching draft keyframe first", status="waiting_review")
-        self._upd(sid, "keyframe", digest=dg, model_id=route.model_id, data={"prompt_digest": cp.input_digest})
+        if self.config.episode_workflow and self.config.tier == "final" and not (self.config.skip_draft or force_retake):
+            self._block(sid, "keyframe", "approve a keyframe or run final --skip-draft", status="waiting_review")
+        self._upd(sid, "keyframe", digest=dg, model_id=route.model_id,
+                  data={"prompt_digest": cp.input_digest, "force_retake": force_retake})
         if route.backend == "external_image":
             self._external_keyframe(sid, shot, cp, dg)
             return
@@ -474,7 +558,8 @@ class EpisodeRunner:
         kb = self.config.keyframe_backend
         if kb in ("auto", "ego") and self.ports.nb3 is not None and self.config.project_id:
             order.append("ego")
-        if kb in ("auto", "upstream") and self.ports.generation is not None:
+        allow_upstream = not self.config.episode_workflow or self.config.upstream_fallback or kb == "upstream"
+        if allow_upstream and kb in ("auto", "upstream") and self.ports.generation is not None:
             order.append("upstream")
         return order
 
@@ -588,7 +673,8 @@ class EpisodeRunner:
 
     def _ego_action(self, sid: str, step: str, suffix: str, call: Callable, *,
                     model: str = "flow_nano_banana_3", layer: str | None = None,
-                    prompt_digest: str | None = None, source_take: str | None = None) -> SubmitReceipt:
+                    prompt_digest: str | None = None, source_take: str | None = None,
+                    amount: int = 0) -> SubmitReceipt:
         attempt_id, n = self._attempt(sid, step, layer)
         out_dir = self._shot_dir(sid, step)
         output = out_dir / f"{attempt_id}{suffix}"
@@ -601,7 +687,10 @@ class EpisodeRunner:
         self._check_paused()
         self._upd(sid, step, attempt=n, attempt_id=attempt_id, checkpoint=str(checkpoint), backend="ego_ui",
                   phase=SubmitPhase.NOT_SENT.value, status="pending", model_id=model, data=data)
-        self.ledger.reserve(attempt_id, job_id, 0)
+        try:
+            self.ledger.reserve(attempt_id, job_id, amount)
+        except BudgetExceeded as exc:
+            self._block(sid, step, f"budget: {exc}")
         with self._submit_slot(job_id, attempt_id):
             try:
                 raw = call(output, checkpoint)
@@ -610,7 +699,8 @@ class EpisodeRunner:
                        "phase": "unknown" if checkpoint.exists() else "not_sent"}
             except Exception as exc:  # noqa: BLE001 — an unexpected transport failure is uncertain
                 raw = {"status": "error", "code": type(exc).__name__, "message": str(exc), "phase": "unknown"}
-            receipt = from_ego(job_id, attempt_id, raw, output, op="video" if suffix == ".mp4" else "image", model=model)
+            receipt = from_ego(job_id, attempt_id, raw, output, op="video" if suffix == ".mp4" else "image",
+                               model=model, expected=amount)
             self._report_lane(receipt)
         return self._record_receipt(sid, step, receipt, checkpoint)
 
@@ -697,7 +787,8 @@ class EpisodeRunner:
             why = "Flow unusual-activity signal; not retried automatically, `resume` after the cooldown — " \
                 if looks_abnormal(receipt.model_dump(mode="json")) else ""
             self._block(sid, step, f"{why}not sent ({code}): {receipt.error.message if receipt.error else ''}",
-                        status="failed")
+                        status="blocked" if code in {"quote_unknown", "quote_nonzero", "quote_mismatch", "credit_cap"}
+                        else "failed")
         prior_task = self._get(sid, step).ui_task_id
         if receipt.phase in (SubmitPhase.UNKNOWN, SubmitPhase.SENDING):
             task = self.ledger.hold(key, receipt.error.code if receipt.error else "unknown")
@@ -749,13 +840,18 @@ class EpisodeRunner:
                  credits: int = 0, layer: str | None = None, stage: str | None = None) -> list[Path]:
         st = self._get(sid, step)
         stage = stage or ("ly" if layer else {"keyframe": "kf", "video": "vd" if self.config.tier == "draft" else "vf",
-                                              "fix": "fix", "upscale": "up"}[step])
+                                              "fix": "fix", "upscale": "up", "video_edit": "vf"}[step])
+        raw = (st.receipt or {}).get("raw") or {}
         return [
             publish_take(self.episode.dir, self.episode.episode_id, sid, stage, path, entity=layer, meta={
                 "job_id": f"{sid}-{step}", "attempt_id": st.attempt_id, "input_digest": st.digest,
                 "prompt_digest": st.data.get("prompt_digest") or st.digest, "model": st.model_id,
-                "flow_media_id": media[i] if i < len(media) else None, "credits": credits,
+                "flow_media_id": media[i] if i < len(media) else None, "credits": credits // len(outputs),
+                "batch_credits": credits, "history_parent": raw.get("history_parent"),
+                "history_key": raw.get("history_key"),
                 "source_take": st.data.get("source_take"), "keyframe_sha256": st.data.get("keyframe_sha256"),
+                "source_sha256": st.data.get("source_sha256"), "duration_s": st.data.get("duration_s"),
+                "flow_project_id": self.config.project_id, "run_id": self.config.run_id,
             })
             for i, path in enumerate(outputs)
         ]
@@ -864,8 +960,9 @@ class EpisodeRunner:
             phase = raw.get("phase")
             output = Path(st.data.get("provider_output") or ck.with_name(ck.name.removesuffix(".flow.json") + ".png"))
             if phase == "completed":
-                receipt = from_ego(job, key, raw, output, op="video" if step == "video" else "image",
-                                   model=st.model_id or "flow_nano_banana_3")
+                amount = self.ledger.entries().get(key, {}).get("amount", 0)
+                receipt = from_ego(job, key, raw, output, op="video" if output.suffix == ".mp4" else "image",
+                                   model=st.model_id or "flow_nano_banana_3", expected=amount)
                 self._settle_receipt(sid, step, receipt, recovered=st)
         elif self.ports.generation is not None:
             phase = self.ports.generation.reconcile(ck)
@@ -1088,14 +1185,13 @@ class EpisodeRunner:
             self._block(sid, "video", f"end frame missing: {shot.video.end_frame}")
         dg = digest({"prompt": cp.input_digest, "keyframe": kf.sha256, "model": route.model_id,
                      "end_frame": sha256_file(end) if end else None,
-                     "count": self.config.draft_count if self.config.tier == "draft" else 1,
                      "settings": route.settings.model_dump(mode="json")})
         fresh = self._fresh(sid, "video", dg)
         if fresh:
             return fresh
         self._upd(sid, "video", digest=dg, model_id=route.model_id,
                   data={"keyframe_sha256": kf.sha256, "source_take": Path(kf.outputs[0]).name,
-                        "prompt_digest": cp.input_digest})
+                        "prompt_digest": cp.input_digest, "duration_s": duration})
         settings = {"model": route.model_id, "duration_s": duration, "resolution": route.settings.resolution,
                     "aspect": route.settings.aspect, "mode": route.settings.mode}
         frame = self._i2v_frame(sid, Path(kf.outputs[0]))
@@ -1103,9 +1199,12 @@ class EpisodeRunner:
         inputs = {"prompt": cp.text, "initial_frame": str(frame), "end_frame": str(tail) if tail else None,
                   "duration": duration, "out_dir": str(self._shot_dir(sid, "video") / "gflow"),
                   "project_id": self.config.project_id}
-        if self.config.episode_workflow:
-            receipt = self._episode_video_submit(sid, cp, route, frame, tail, inputs)
-            self._settle_receipt(sid, "video", receipt)
+        if self._uses_ego_video():
+            try:
+                receipt = self._episode_video_submit(sid, cp, route, frame, tail)
+                self._settle_receipt(sid, "video", receipt)
+            except NeedsUi as exc:
+                self._block(sid, "video", str(exc))
         else:
             try:
                 if route.backend == "computer_use":
@@ -1118,7 +1217,7 @@ class EpisodeRunner:
 
     def _video_prompt(self, shot: ShotSpec, route, target: str) -> CompiledPrompt:
         preview = preview_shot(shot, int(route.settings.duration_s or shot.duration))
-        if self.config.episode_workflow:
+        if self._uses_ego_video():
             preview = preview.model_copy(update={"video": preview.video.model_copy(
                 update={"mode": route.settings.mode})})
         return self.compile(target, preview)
@@ -1126,46 +1225,27 @@ class EpisodeRunner:
     def _end_frame(self, shot: ShotSpec) -> Path | None:
         return self.episode.dir / shot.video.end_frame if shot.video.end_frame else None
 
-    def _episode_video_submit(self, sid: str, cp: CompiledPrompt, route, frame: Path, tail: Path | None,
-                              inputs: dict[str, Any]) -> SubmitReceipt:
+    def _episode_video_submit(self, sid: str, cp: CompiledPrompt, route, frame: Path,
+                              tail: Path | None) -> SubmitReceipt:
         ego, project = self.ports.nb3, self.config.project_id
         if ego is None or project is None:
-            self._block(sid, "video", "configure a Flow project for Ego video and live quotes")
+            self._block(sid, "video", "configure a Flow project for Ego video")
         draft = self.config.tier == "draft"
+        amount = int(route.estimated_cost.amount)
         options = {"model": "lp" if draft else "omni", "resolution": "720p", "aspect": "16:9",
-                   "duration": route.settings.duration_s, "count": self.config.draft_count if draft else 1}
+                   "duration": int(route.settings.duration_s), "count": route.settings.count,
+                   "expected_credits": amount, "max_credits": amount}
         if route.settings.mode == "r2v":
-            chars, refs, prompt = self._ego_refs(cp, cap=3 if draft else 6)
+            chars, refs, prompt = self._ego_refs(cp, cap=3 if draft else 7)
             action = ego.video_ingredients
             options.update(character_refs=chars, image_refs=refs)
-            inputs.update(prompt=prompt, refs=[str(ref) for ref in refs],
-                          reference_entities=[char["name"] for char in chars])
         else:
             action, prompt = ego.video_frames, cp.text
             options.update(start=frame, end=tail)
-        if draft:
-            return self._ego_action(sid, "video", ".mp4", lambda out, ck: action(
-                project, prompt, out, checkpoint=ck, **options), model=route.model_id,
-                prompt_digest=cp.input_digest, source_take=self._get(sid, "video").data["source_take"])
-        self._check_paused()
-        with self.lane.write(wait_for_backoff=True):
-            quote = action(project, prompt, self._shot_dir(sid, "video") / "quote.mp4", quote_only=True, **options)
-            abnormal = looks_abnormal(quote)
-            if abnormal:
-                self.lane.report(True)
-        credits = quote.get("credits")
-        if abnormal or quote.get("status") != "ok" or type(credits) is not int or credits <= 0:
-            detail = f" ({quote['detail']})" if quote.get("detail") else ""
-            self._block(sid, "video", f"Omni quote unavailable: {quote.get('message') or quote.get('code')}{detail}")
-        expected = int(route.estimated_cost.amount or 0)
-        if credits != expected:
-            # L1 final: a price that is not the registry's means the settings drifted or Flow changed its
-            # pricing. Stop before any credit is spent; a human updates the registry or the settings.
-            self._block(sid, "video", f"Omni quote {credits} != expected {expected}; not submitted")
-        try:
-            return self._port_submit(sid, "video", route, inputs, op="video", quoted=credits)
-        except NeedsUi as exc:
-            self._block(sid, "video", f"upstream submission unavailable: {exc}")
+        return self._ego_action(sid, "video", ".mp4", lambda out, ck: action(
+            project, prompt, out, checkpoint=ck, **options), model=route.model_id,
+            prompt_digest=cp.input_digest, source_take=self._get(sid, "video").data["source_take"],
+            amount=amount)
 
     def _i2v_frame(self, sid: str, src: Path) -> Path:
         """The first frame Flow accepts: <= 1920x1080 and < 1 MB (Flow #719 refuses 2K NB3 keyframes).
@@ -1200,24 +1280,37 @@ class EpisodeRunner:
             return
         v_route = self.video_route(shot)
         route = route_upscale(shot, v_route, self.registry, self.policy)
-        dg = digest({"video": video.sha256, "scale": route.settings.resolution})
+        source = Path(video.outputs[0])
+        if self._uses_ego_video():
+            selected = approved_take(self.episode.dir, sid, "vf")
+            if not selected or not self._take_belongs_to_run(sid, selected[0], video):
+                self._block(sid, "upscale", f"choose a final take: gflow-next review approve {sid} --stage vf",
+                            status="waiting_review")
+            source = selected[0]
+            if (name := TAKE.fullmatch(source.name)) and name["stage"] == "up":
+                return
+        meta = read_meta(source)
+        dg = digest({"video": sha256_file(source), "scale": route.settings.resolution})
         if self._fresh(sid, "upscale", dg):
             return
         self._upd(sid, "upscale", digest=dg, model_id=route.model_id,
-                  data={"source_take": Path(video.outputs[0]).name,
-                        "keyframe_sha256": read_meta(Path(video.outputs[0])).get("keyframe_sha256")})
-        receipt = self._port_submit(sid, "upscale", route, {
-            "media_id": video.media_ids[0], "out_dir": str(self._shot_dir(sid, "upscale") / "gflow"),
-            "project_id": self.config.project_id}, op="upscale")
+                  data={"source_take": source.name, "keyframe_sha256": meta.get("keyframe_sha256"),
+                        "source_sha256": sha256_file(source), "duration_s": int(v_route.settings.duration_s)})
+        if self._uses_ego_video():
+            amount = int(route.estimated_cost.amount)
+            media = meta.get("flow_media_id")
+            if not media or not self.ports.nb3:
+                self._block(sid, "upscale", "approved take needs a Flow media ID and Ego")
+            receipt = self._ego_action(sid, "upscale", ".mp4", lambda out, ck: self.ports.nb3.upscale(
+                self.config.project_id, media, out, resolution=route.settings.resolution,
+                source_duration=int(v_route.settings.duration_s), expected_credits=amount, max_credits=amount,
+                checkpoint=ck, history_parent=meta.get("history_parent"), history_key=meta.get("history_key")),
+                model=route.model_id, amount=amount, source_take=source.name)
+        else:
+            receipt = self._port_submit(sid, "upscale", route, {
+                "media_id": video.media_ids[0], "out_dir": str(self._shot_dir(sid, "upscale") / "gflow"),
+                "project_id": self.config.project_id}, op="upscale")
         self._settle_receipt(sid, "upscale", receipt)
-
-    def _register_final(self, sid: str, video: StepState) -> None:
-        if self.config.episode_workflow and self.config.tier == "final":
-            take = Path(video.outputs[0])
-            selected = approved_take(self.episode.dir, sid, "vf")
-            if not selected or read_meta(selected[0]).get("input_digest") != video.digest:
-                approve(self.episode.dir, sid, take, "vf")
-        self._upd(sid, "register", status="done")
 
 
 def summarize(state: RunState, ledger: Mapping[str, int]) -> RunResult:
@@ -1226,8 +1319,9 @@ def summarize(state: RunState, ledger: Mapping[str, int]) -> RunResult:
     paused = pending = False
     for sid, sh in state.shots.items():
         shots[sid] = sh.status
-        if sh.step("fix").status == "unknown":
-            res.unknown.append(f"{sid}:fix")
+        for extra in ("fix", "video_edit"):
+            if sh.step(extra).status == "unknown":
+                res.unknown.append(f"{sid}:{extra}")
         name = sh.holding_step()
         if name is None:
             continue
@@ -1292,7 +1386,7 @@ def dry_run(root: Path, config: RunConfig, *, registry: Any = None) -> dict[str,
         end = runner._end_frame(shot)
         row["warnings"] = [f"end frame needed before submission: {shot.video.end_frame}"] if end and not end.is_file() else []
         row["mode"] = v.settings.mode
-        row["count"] = config.draft_count if config.tier == "draft" else 1
+        row["count"] = v.settings.count or 1
         row["credits"] = credits
         if not row["blocked"]:
             row["within_cap"] = total + credits <= config.max_credits

@@ -30,13 +30,14 @@ EXIT = {"done": 0, "waiting": 3, "blocked": 2, "paused": 4, "incomplete": 5}
 
 
 def build_ports(config: RunConfig, root: Path) -> Ports:
-    """Production wiring: gflow subprocess, Ego (only with --project), Codex gpt-image."""
+    """Wire Ego for Flow and optionally enable the legacy gflow adapter."""
     from .adapters.external_image import CodexGptImageProvider
-    from .adapters.upstream import UpstreamAdapter
-    from .routing import load_registry
+    ports = Ports(external_image=CodexGptImageProvider())
+    if config.upstream_fallback or config.keyframe_backend == "upstream":
+        from .adapters.upstream import UpstreamAdapter
+        from .routing import load_registry
 
-    ports = Ports(generation=UpstreamAdapter(registry=load_registry(config.registry)),
-                  external_image=CodexGptImageProvider())
+        ports.generation = UpstreamAdapter(registry=load_registry(config.registry))
     if config.project_id and (config.episode_workflow or config.keyframe_backend != "upstream"):
         from .adapters.ego.flow import EgoFlowProject
 
@@ -80,7 +81,7 @@ def _report(result: dict[str, Any], as_json: bool) -> None:
     click.echo(f"credits: {led['committed']}/{led['cap']} committed (confirmed {led['confirmed']}, "
                f"reserved {led['reserved']}, held unknown {led['unknown']})")
     if result.get("waiting_review"):
-        click.echo(f"Waiting for keyframe review: {', '.join(result['waiting_review'])}")
+        click.echo(f"Waiting for review: {', '.join(result['waiting_review'])}")
         if result.get("contact_sheet"):
             click.echo(result["contact_sheet"])
     for item in result.get("waiting_ui") or []:
@@ -158,7 +159,7 @@ def run_status(store: RunStore) -> dict[str, Any]:
 @click.command("reconcile")
 @click.argument("run_id")
 @click.argument("shot")
-@click.argument("step", type=click.Choice(["keyframe", "fix", "video", "upscale"]))
+@click.argument("step", type=click.Choice(["keyframe", "fix", "video", "video_edit", "upscale"]))
 @click.option("--not-sent", is_flag=True, help="You checked Flow: the attempt never arrived. Releases its credits.")
 @click.option("--artifact", "artifacts", multiple=True,
               type=click.Path(exists=True, dir_okay=False, path_type=Path),

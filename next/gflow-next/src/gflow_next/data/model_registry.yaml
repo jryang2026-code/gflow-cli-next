@@ -3,7 +3,7 @@
 # 本账户 Ultra，2026-12-10 界面报价）与 SYNTHESIS.md 修正；冲突处以 R2 为准。
 # 字段约定：status=active 才可被路由选中；selectable=false 的条目只用于兼容检查/迁移提示。
 schema_version: 1
-updated_at: "2026-12-10-r2"
+updated_at: "2026-12-10-r6"
 default_project_profile:
   name: "kids_animation_16x9_1080p"
   description: "《小挖掘机本》儿童动画（16:9，1080p，每集 ~28 镜，关键帧出图 + 图生视频 + 后期配音）"
@@ -13,6 +13,10 @@ default_project_profile:
   default_draft_video_model: "flow_veo_3_1_lite_lp"  # 草稿/动作预演（0 点）
   draft_fallback_video_model: "flow_omni_1_2_flash"  # LP 接不了时用 Omni 360p
   draft_fallback_resolution: "360p"
+  default_keyframe_count: 2
+  default_keyframe_resolution: "2k"
+  default_keyframe_thinking: "high"
+  default_final_video_count: 2
   default_keyframe_model_flow: "flow_nano_banana_3"
   default_layer_model_flow: "flow_nano_banana_3"     # 透明 RGBA 素材：Flow 内 NB3，0 点（R2 实测）
   default_layer_fallback_model: "codex_gpt_image"    # NB3 透明失败时补位（Codex 会员额度）
@@ -42,16 +46,18 @@ models:
       - "v2v_edit"
     durations_sec: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     max_duration_sec: 15
+    max_outputs: 4
     duration_constraints:
       free_tier_max_sec: 10
       paid_tier_max_sec: 15
-      first_last_max_sec: 10
+      first_last_max_sec: 15
       extend_range_sec: [3, 10]
     resolutions:
       native: ["360p", "720p"]
       upscale: ["1080p", "4k"]
     aspect_ratios: ["16:9", "9:16"]
     max_refs:
+      r2v_ingredients_ego: 7
       r2v_images_gflow: 7
       v2v_edit_images_wire_cap: 5
       extend_images_gflow: 3
@@ -79,6 +85,10 @@ models:
       upscale_credits:
         "1080p": 0
         "4k": 50
+      upscale_break_sec: 10
+      upscale_credits_per_extra_second: {"1080p": 1, "4k": 5}
+      extend_credits_per_second: {"360p": 1, "720p": 3}
+      measured_r6_720p: {edit_15s: 60, extend_10s: 30, upscale_1080p_15s: 5, upscale_4k_15s: 75}
       edit_same_as_generate: true
       ultra_discount: false
     strengths:
@@ -90,9 +100,9 @@ models:
       - "in_place_v2v_edit"
       - "single_segment_extend"
       - "cheap_360p_draft_iteration"
-      - "free_1080p_upscale"
+      - "1080p_upscale_free_up_to_10s"
     weaknesses:
-      - "over_10s_seconds_cost_double_split_shots_instead"
+      - "over_10s_incremental_cost_doubles"
       - "r2v_does_not_lock_first_frame_composition"
       - "slower_in_r2v_mode_approx_200s"
       - "dynamic_in_video_text_still_warps"
@@ -159,7 +169,7 @@ models:
       - "clean_gentle_motion_for_static_or_ambient_shots"
       - "low_hallucination_in_empty_establishing_shots"
       - "good_short_static_talking_head_lip_sync"
-      - "free_1080p_upscale"
+      - "1080p_upscale_free_up_to_10s"
     weaknesses:
       - "max_8s_hard_cap"
       - "no_extend_support"
@@ -398,6 +408,7 @@ models:
     retires_on: null
     confidence: "official_and_measured"
     gflow_aliases: ["nano2", "nano21", "nano2.1", "nano-2.1", "NARWHAL"]
+    tool_model_mapping: "Shot Explorer maps legacy Nano Banana 2 requests to Nano Banana 2.1."
     flow_family_key: "beluga_display"
     flow_wire_key: "BELUGA"
     modalities: ["t2i", "i2i", "multi_ref", "character_mention"]
@@ -472,6 +483,7 @@ models:
     replaced_by: "flow_nano_banana_3"
     confidence: "official_and_measured"
     gflow_aliases: ["nano-pro", "GEM_PIX_2"]
+    tool_model_mapping: "Shot Explorer maps legacy Nano Banana Pro requests to Nano Banana 3."
     flow_family_key: "nano_banana_pro"
     flow_wire_key: "GEM_PIX_2"
     modalities: ["t2i", "i2i", "multi_ref"]
@@ -764,7 +776,7 @@ routing_presets:
     final_pass_resolution: "720p"
     mode: "i2v"
     post_upscale: "1080p"
-    note: "先用 Veo Lite LP（0 点）预演动作；LP 接不了再 Omni 360p。正式 720p ≤10s 每秒 3 点，超过 10s 每秒 6 点 → 拆成两个 ≤10s 镜头"
+    note: "先用 Veo Lite LP（0 点）预演动作；LP 接不了再 Omni 360p。正式 720p 按分镜生成 3–15 秒，前 10 秒每秒 3 点，第 11–15 秒每秒 6 点"
 
   multi_character_consistency:
     description: "多角色同框 / 强身份锁定镜头"
@@ -778,13 +790,13 @@ routing_presets:
     note: "构图优先用 NB3 多参考/分层合成关键帧 + Omni 1.2 i2v；跨角度强锁角色才切 r2v"
 
   exact_first_last_transition:
-    description: "精确首尾帧状态切换（≤10s）"
+    description: "精确首尾帧状态切换（3–15s）"
     primary_model: "flow_omni_1_2_flash"
     budget_option_le_8s: "flow_veo_3_1_lite"
     mode: "i2v_first_last"
     resolution: "720p"
     post_upscale: "1080p"
-    note: "gflow 中 --end-frame 走有头 Chrome，需串行调度"
+    note: "Ego 帧模式核对首尾素材及实际时长后提交"
 
   keyframe_layered_compositing:
     description: "分层资产生产（背景板 + 透明角色层 + 透明道具层 + 融合打光）"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 
 import pytest
@@ -175,8 +176,19 @@ def test_prepare_rejects_unsupported_shapes(adapter):
         a.prepare(plan("flow_nano_banana_3", mode="t2i", cost=0, aspect="21:9"), {"prompt": "p"})
     with pytest.raises(UpstreamError, match="11s not in"):
         a.prepare(plan("flow_veo_3_1_lite", duration=11), {"prompt": "p", "initial_frame": "u"})
+    with pytest.raises(UpstreamError, match="16s not in"):
+        a.prepare(plan(duration=16), {"prompt": "p", "initial_frame": "u", "end_frame": "v"})
+    # R6 confirmed Omni 1.2 Flash supports 3-15s first/last frames.
+    assert "--end-frame" in a.prepare(plan(duration=12), {"prompt": "p", "initial_frame": "u", "end_frame": "v"})["options"]
+    capped = copy.deepcopy(REG)
+    capped.data["models"] = [
+        {**m, "duration_constraints": {**m.get("duration_constraints", {}), "first_last_max_sec": 10}}
+        if m["id"] == "flow_omni_1_2_flash" else m for m in capped.data["models"]
+    ]
     with pytest.raises(UpstreamError, match="first/last"):
-        a.prepare(plan(duration=12), {"prompt": "p", "initial_frame": "u", "end_frame": "v"})
+        UpstreamAdapter(a.gflow_bin, registry=capped).prepare(
+            plan(duration=12), {"prompt": "p", "initial_frame": "u", "end_frame": "v"},
+        )
     with pytest.raises(UpstreamError, match="r2v refs"):
         a.prepare(plan("flow_veo_3_1_lite", mode="r2v", duration=8), {"prompt": "p", "refs": list("abcd")})
     with pytest.raises(UpstreamError, match="unsupported_by_upstream"):

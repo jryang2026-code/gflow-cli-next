@@ -1,4 +1,4 @@
-"""Project operations and zero-credit image and video generation through Ego Lite."""
+"""Project operations and journaled image and video generation through Ego Lite."""
 from __future__ import annotations
 
 import json
@@ -193,6 +193,8 @@ class EgoFlowProject:
         checkpoint: Path | None = None,
         quote_screenshot: Path | None = None,
         swap: bool = False,
+        expected_credits: int | None = None,
+        max_credits: int | None = None,
     ) -> dict[str, Any]:
         if model not in VIDEO_MODELS:
             raise ValueError("Unknown Flow video model.")
@@ -203,8 +205,19 @@ class EgoFlowProject:
             raise ValueError("LP ingredients generation requires 8 seconds.")
         if resolution not in ({"360p", "720p"} if model == "omni" else {"720p"}):
             raise ValueError("Unsupported resolution for this video model.")
-        if not quote_only and model != "lp":
-            raise ValueError("Only Veo 3.1 Lite [Lower Priority] may submit video. Use quote-only for other models.")
+        if not quote_only and model == "lite":
+            raise ValueError("Standard Veo Lite is available in quote-only mode.")
+        if model == "omni":
+            from ...routing import load_registry, video_credits
+
+            model_spec = load_registry().models["flow_omni_1_2_flash"]
+            if expected_credits is None:
+                expected_credits = video_credits(model_spec, duration, resolution, count=count)
+            if not quote_only:
+                _require_budget(expected_credits, max_credits)
+        else:
+            expected_credits = 0
+            max_credits = 0
         if mode == "ingredients" and len(character_refs) + len(image_refs) > (7 if model == "omni" else 3):
             raise ValueError("Too many ingredients for the selected video model.")
         return self._generation(
@@ -212,6 +225,57 @@ class EgoFlowProject:
             prompt=prompt, aspect=aspect, duration=duration, resolution=resolution, swap=swap,
             character_refs=character_refs, image_refs=image_refs, quote_only=quote_only,
             checkpoint=checkpoint, quote_screenshot=quote_screenshot,
+            expected_credits=expected_credits, max_credits=max_credits,
+        )
+
+    def upscale(
+        self, project_id: str, source: str, output: Path, *, resolution: str,
+        source_duration: int | None = None, expected_credits: int | None = None,
+        max_credits: int | None = None, quote_only: bool = False,
+        checkpoint: Path | None = None, quote_screenshot: Path | None = None,
+        history_parent: str | None = None, history_key: str | None = None,
+    ) -> dict[str, Any]:
+        from ...routing import load_registry, upscale_credits
+
+        resolution = resolution.upper() if resolution.lower().endswith("k") else resolution.lower()
+        video = output.suffix.lower() == ".mp4"
+        if resolution not in ({"1080p", "4K"} if video else {"2K", "4K"}):
+            raise ValueError("Choose 1080p/4K for video or 2K/4K for images.")
+        if video and (type(source_duration) is not int or not 3 <= source_duration <= 15):
+            raise ValueError("Video upscale needs the source length in seconds (3–15).")
+        if expected_credits is None:
+            model = load_registry().models["flow_omni_1_2_flash"]
+            expected_credits = upscale_credits(model, resolution, source_duration) if video else 0
+        if not quote_only:
+            _require_budget(expected_credits, max_credits if video else 0)
+        return self._generation(
+            "upscale", project_id, output, count=1, source=_id(source, "media_id"),
+            **_history_options(history_parent, history_key), resolution=resolution, expected_credits=expected_credits, max_credits=max_credits,
+            quote_only=quote_only, checkpoint=checkpoint, quote_screenshot=quote_screenshot,
+        )
+
+    def video_transform(
+        self, project_id: str, source: str, prompt: str, output: Path, *, source_duration: int,
+        extend_seconds: int | None = None, max_credits: int | None = None,
+        quote_only: bool = False, checkpoint: Path | None = None, quote_screenshot: Path | None = None,
+        history_parent: str | None = None, history_key: str | None = None,
+    ) -> dict[str, Any]:
+        from ...routing import load_registry, video_credits
+
+        if not prompt.strip() or type(source_duration) is not int or not 3 <= source_duration <= 15:
+            raise ValueError("Video editing needs a prompt and the source duration (3–15 seconds).")
+        if extend_seconds is not None and (type(extend_seconds) is not int or not 3 <= extend_seconds <= 10):
+            raise ValueError("Omni Extend adds 3–10 seconds.")
+        model = load_registry().models["flow_omni_1_2_flash"]
+        price = (extend_seconds * model["pricing"]["extend_credits_per_second"]["720p"]
+                 if extend_seconds else video_credits(model, source_duration, "720p"))
+        if not quote_only:
+            _require_budget(price, max_credits)
+        return self._generation(
+            "video_transform", project_id, output, count=1, source=_id(source, "media_id"), prompt=prompt.strip(),
+            **_history_options(history_parent, history_key), source_duration=source_duration, extend_seconds=extend_seconds,
+            result_duration=source_duration + (extend_seconds or 0), expected_credits=price,
+            max_credits=max_credits, quote_only=quote_only, checkpoint=checkpoint, quote_screenshot=quote_screenshot,
         )
 
     def nb3_edit(
@@ -292,7 +356,9 @@ class EgoFlowProject:
         characters = [{"id": _id(ref["id"], "character id"), "name": ref["name"]} for ref in character_refs]
         if any(not ref["name"].strip() for ref in characters):
             raise ValueError("Character references need their Flow names.")
-        video = script == "video_generate"
+        video = script in {"video_generate", "video_transform"} or (
+            script == "upscale" and output.suffix.lower() == ".mp4"
+        )
         suffixes = {".mp4"} if video else {".png", ".jpg", ".jpeg", ".webp"}
         if output.suffix.lower() not in suffixes:
             raise ValueError(f"Use an output extension from {', '.join(sorted(suffixes))}.")
@@ -330,7 +396,23 @@ class EgoFlowProject:
             receipt["upload_cache_hits"] = sum(bool(image.get("cache_hit")) for image in images)
             if quote_only:
                 return receipt
-            return _finalize(receipt, checkpoint, outputs, video=video, transparent=transparent)
+            return _finalize(receipt, checkpoint, outputs, video=video, transparent=transparent,
+                             upscale=params.get("resolution") if script == "upscale" else None)
+
+
+def _history_options(parent: str | None, key: str | None) -> dict[str, str]:
+    if parent is None and key is None:
+        return {}
+    if not parent or not key or not re.fullmatch(r"[0-9a-f]{64}", key):
+        raise ValueError("A history result needs an editor media ID and a valid history key.")
+    return {"history_parent": _id(parent, "history parent"), "history_key": key}
+
+
+def _require_budget(expected: int | None, maximum: int | None) -> None:
+    if type(expected) is not int or expected < 0:
+        raise ValueError("An estimated Flow credit cost is required.")
+    if type(maximum) is not int or maximum < expected:
+        raise ValueError(f"Set a credit cap of at least {expected} for this operation.")
 
 
 def _screenshot_path(path: Path | None) -> str | None:
@@ -373,6 +455,7 @@ def _inspect_video(path: Path) -> dict[str, Any]:
 
 def _finalize(
     receipt: dict[str, Any], checkpoint: Path, outputs: Sequence[Path], *, video: bool, transparent: bool,
+    upscale: str | None = None,
 ) -> dict[str, Any]:
     if receipt["status"] == "ok" and all(path.is_file() for path in outputs):
         try:
@@ -385,6 +468,11 @@ def _finalize(
                  kind: _inspect_video(path) if video else validate_download(path, transparent=transparent)}
                 for path, media_id in zip(outputs, ids, strict=True)
             ]
+            if upscale:
+                minimum = {"1080p": 1080, "4K": 2160 if video else 3500, "2K": 1750}[upscale]
+                dimensions = (artifacts[0][kind]["width"], artifacts[0][kind]["height"])
+                if (min(dimensions) if video else max(dimensions)) < minimum:
+                    raise ValueError(f"Flow did not deliver the requested {upscale} resolution.")
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             receipt.update(status="error", code="invalid_artifact", message=str(exc), phase="accepted")
         else:

@@ -87,7 +87,7 @@ class RoutingPolicy:
     upscale: str | None = "1080p"
     keyframe_count: int = 1
     quality: str = "final"  # final | draft (draft = motion previz on the 0-credit Veo Lite LP)
-    suggest_split: bool = True  # >10s Omni shots: report the cheaper two-shot split
+    suggest_split: bool = True  # Legacy routing only
 
     @classmethod
     def load(cls, path: Path | str | None) -> RoutingPolicy:
@@ -322,11 +322,19 @@ def route_video(shot: ShotSpec, f: ShotFeatures, reg: Registry, pol: RoutingPoli
                  settings=_video_settings(shot, pol.video_resolution, shot.duration))
 
 
+def upscale_credits(model: dict[str, Any], resolution: str, duration: int) -> int:
+    pricing = model.get("pricing") or {}
+    key = resolution.lower()
+    base = pricing.get("upscale_credits", {}).get(key, 0)
+    extra = pricing.get("upscale_credits_per_extra_second", {}).get(key, 0)
+    return int(base + extra * max(0, duration - pricing.get("upscale_break_sec", duration)))
+
+
 def route_upscale(shot: ShotSpec, video: RoutePlan, reg: Registry, pol: RoutingPolicy) -> RoutePlan:
     model = reg.models.get(video.model_id or "", {})
-    credits = ((model.get("pricing") or {}).get("upscale_credits") or {}).get(pol.upscale or "", 0)
-    return _plan(f"{shot.id}-upscale", "upstream", video.model_id, reg,
-                 estimated_cost=Cost(unit="flow_credits", amount=int(credits)),
+    credits = upscale_credits(model, pol.upscale or "", int(video.settings.duration_s or shot.duration))
+    return _plan(f"{shot.id}-upscale", video.backend, video.model_id, reg,
+                 estimated_cost=Cost(unit="flow_credits", amount=credits),
                  settings=RouteSettings(resolution=pol.upscale, mode="upscale"),
                  reasons=[f"{pol.upscale} upscale of the approved take ({credits} credits per registry)"])
 
@@ -335,7 +343,7 @@ VIDEO_TARGET = {"flow_omni_1_2_flash": "omni", "flow_veo_3_1_lite": "veo", "flow
 KEYFRAME_EXTERNAL = "codex_gpt_image"
 
 
-def episode_video(shot: ShotSpec, reg: Registry, pol: RoutingPolicy) -> RoutePlan:
+def episode_video(shot: ShotSpec, reg: Registry, pol: RoutingPolicy, *, count: int = 2) -> RoutePlan:
     """Production uses one free preview model and one priced delivery model."""
     draft = pol.quality == "draft"
     model_id = "flow_veo_3_1_lite_lp" if draft else "flow_omni_1_2_flash"
@@ -349,12 +357,12 @@ def episode_video(shot: ShotSpec, reg: Registry, pol: RoutingPolicy) -> RoutePla
     max_frames = (model.get("duration_constraints") or {}).get("first_last_max_sec", 15)
     supported = reg.selectable(model_id) and mode_key in model.get("modalities", []) and duration in durations
     supported = supported and (mode != "frames" or duration <= max_frames)
-    cost = video_credits(model, duration, "720p", pol.tier(reg)) if supported else None
+    cost = video_credits(model, duration, "720p", pol.tier(reg), count=count) if supported else None
     if draft and cost != 0:
         cost = None
     return _plan(
-        f"{shot.id}-video", ("ego_ui" if draft else "upstream") if cost is not None else "local",
+        f"{shot.id}-video", "ego_ui" if cost is not None else "local",
         model_id if cost is not None else None, reg, estimated_cost=Cost(amount=cost or 0),
-        settings=RouteSettings(aspect="16:9", resolution="720p", duration_s=duration, mode=mode),
+        settings=RouteSettings(aspect="16:9", resolution="720p", duration_s=duration, mode=mode, count=count),
         warnings=[] if cost is not None else [f"{model_id}: {mode} at {duration}s unavailable on {pol.tier(reg)}"],
     )

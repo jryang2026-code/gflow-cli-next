@@ -125,6 +125,9 @@ class RunConfig(Contract):
     #: First backoff after Flow's unusual-activity warning (doubles per consecutive signal).
     abnormal_cooldown_s: float = 120.0
     episode_workflow: bool = False
+    upstream_fallback: bool = False
+    final_variants: int = Field(2, ge=1, le=4)
+    skip_draft: bool = False
     draft_count: int = Field(2, ge=2, le=4)
     # Draft only: preview the first keyframe take of shots nobody approved yet (approved.json untouched).
     preview_unapproved: bool = False

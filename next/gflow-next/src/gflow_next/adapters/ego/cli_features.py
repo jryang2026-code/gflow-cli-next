@@ -84,7 +84,7 @@ def _generation_options(command):
         click.option("--project", required=True, help="Flow project UUID."),
         click.option("--out", type=FILE, required=True),
         click.option("--prompt-file", type=INPUT_FILE, required=True),
-        click.option("--count", type=click.IntRange(1, 4), default=1, show_default=True),
+        click.option("--count", type=click.IntRange(1, 4), help="Outputs per request (default: 2 for NB3 or Omni, 1 for Veo)."),
         click.option("--quote-only", is_flag=True, help="Read the quote without submitting generation."),
         click.option("--checkpoint", type=FILE),
         click.option("--quote-screenshot", type=FILE),
@@ -103,18 +103,18 @@ def _references(command):
 
 @click.group("ego-features")
 def ego_features() -> None:
-    """Use Nano Banana 3 and Veo through the authenticated Ego Flow UI."""
+    """Generate and edit media through the authenticated Ego Flow UI."""
 
 
 @ego_features.command("nb3")
 @_generation_options
 @_references
 @click.option("--aspect", type=click.Choice(ASPECTS), default="16:9", show_default=True)
-@click.option("--resolution", type=click.Choice(["1K", "2K"]), default="1K", show_default=True)
-@click.option("--thinking", type=click.Choice(THINKING))
+@click.option("--resolution", type=click.Choice(["1K", "2K"]), default="2K", show_default=True)
+@click.option("--thinking", type=click.Choice(THINKING), default="high", show_default=True)
 @click.option("--transparent", is_flag=True)
 def nb3_cmd(
-    project: str, out: Path, prompt_file: Path, count: int, quote_only: bool, checkpoint: Path | None,
+    project: str, out: Path, prompt_file: Path, count: int | None, quote_only: bool, checkpoint: Path | None,
     quote_screenshot: Path | None, root: Path, interval: float, character: tuple[str, ...],
     refs: tuple[MediaInput, ...], aspect: str, resolution: str, thinking: str | None, transparent: bool,
 ) -> None:
@@ -123,7 +123,7 @@ def nb3_cmd(
     characters = _characters(character)
     _run(
         lambda: EgoFlowProject().nb3_generate(
-            project, prompt, out, count=count, quote_only=quote_only, checkpoint=checkpoint,
+            project, prompt, out, count=count or 2, quote_only=quote_only, checkpoint=checkpoint,
             quote_screenshot=quote_screenshot, aspect=aspect, resolution=resolution, thinking=thinking,
             character_refs=characters, image_refs=refs, transparent=transparent,
         ),
@@ -140,17 +140,21 @@ def _video_options(command):
         command,
     )
     command = click.option("--duration", type=click.IntRange(3, 15), default=8, show_default=True)(command)
-    return click.option("--resolution", type=click.Choice(["360p", "720p"]), default="720p", show_default=True)(
-        command,
-    )
+    command = click.option("--resolution", type=click.Choice(["360p", "720p"]), default="720p",
+                           show_default=True)(command)
+    return click.option("--max-credits", type=click.IntRange(min=0), help="Credit cap for an Omni submission.")(command)
 
 
 def _video(
     mode: str, project: str, out: Path, prompt_file: Path, root: Path, interval: float, quote_only: bool,
     **params: Any,
 ) -> None:
-    if not quote_only and params["model"] != "lp":
-        raise click.UsageError("Use --quote-only for Omni or standard Veo Lite.")
+    if not quote_only:
+        if params["model"] == "lite":
+            raise click.UsageError("Use --quote-only for standard Veo Lite.")
+        if params["model"] == "omni" and params["max_credits"] is None:
+            raise click.UsageError("Use --max-credits to submit Omni, or --quote-only to read its quote.")
+    params["count"] = params["count"] or (2 if params["model"] == "omni" else 1)
     prompt = prompt_file.read_text(encoding="utf-8")
 
     def action() -> dict[str, Any]:
@@ -172,7 +176,7 @@ def video_frames_cmd(
     project: str, out: Path, prompt_file: Path, root: Path, interval: float, quote_only: bool,
     start: MediaInput, end: MediaInput | None, swap: bool, **params: Any,
 ) -> None:
-    """Generate zero-credit Veo video with one or two frames."""
+    """Generate Omni or zero-credit Veo video with one or two frames."""
     _video("frames", project, out, prompt_file, root, interval, quote_only,
            start=start, end=end, swap=swap, **params)
 
@@ -185,7 +189,7 @@ def video_ingredients_cmd(
     project: str, out: Path, prompt_file: Path, root: Path, interval: float, quote_only: bool,
     character: tuple[str, ...], refs: tuple[MediaInput, ...], **params: Any,
 ) -> None:
-    """Generate zero-credit Veo video with character and image references."""
+    """Generate Omni or zero-credit Veo video with character and image references."""
     _video("ingredients", project, out, prompt_file, root, interval, quote_only,
            character_refs=_characters(character), image_refs=refs, **params)
 
@@ -230,3 +234,42 @@ def tool_quote_cmd(tool: str, project: str, screenshot: Path | None, root: Path)
         lambda: EgoFlowProject().tool_quote(project, tool, screenshot=screenshot),
         root=root, job_id=f"ego-tool:{tool}", quote_only=True,
     )
+
+
+def _media_operation_options(command):
+    for option in (
+        _root_option,
+        click.option("--interval", type=click.FloatRange(min=0), default=60.0, show_default=True),
+        click.option("--quote-screenshot", type=FILE),
+        click.option("--checkpoint", type=FILE),
+        click.option("--quote-only", is_flag=True),
+        click.option("--max-credits", type=click.IntRange(min=0)),
+        click.option("--out", type=FILE, required=True),
+        click.option("--source-duration", type=click.IntRange(3, 15), help="Nominal source video length in seconds."),
+        click.option("--source", required=True, help="Source Flow media UUID in this project."),
+        click.option("--project", required=True, help="Flow project UUID."),
+    ):
+        command = option(command)
+    return command
+
+
+@ego_features.command("upscale")
+@_media_operation_options
+@click.option("--resolution", type=click.Choice(["1080p", "2K", "4K"], case_sensitive=False), required=True)
+def upscale_cmd(project: str, source: str, out: Path, root: Path, interval: float, quote_only: bool,
+                **options: Any) -> None:
+    """Download a verified Flow video or image upscale."""
+    _run(lambda: EgoFlowProject().upscale(project, source, out, quote_only=quote_only, **options),
+         root=root, job_id=f"ego-upscale:{out.name}", quote_only=quote_only, interval=interval)
+
+
+@ego_features.command("video-extend")
+@_media_operation_options
+@click.option("--duration", "extend_seconds", type=click.IntRange(3, 10), default=10, show_default=True)
+@click.option("--prompt-file", type=INPUT_FILE, required=True)
+def video_extend_cmd(project: str, source: str, out: Path, root: Path, interval: float, quote_only: bool,
+                     prompt_file: Path, **options: Any) -> None:
+    """Continue an Omni video by 3–10 seconds and download the result."""
+    prompt = prompt_file.read_text(encoding="utf-8")
+    _run(lambda: EgoFlowProject().video_transform(project, source, prompt, out, quote_only=quote_only, **options),
+         root=root, job_id=f"ego-extend:{out.name}", quote_only=quote_only, interval=interval)

@@ -69,13 +69,46 @@ def test_video_frames_keeps_model_quote_and_swap(tmp_path, model, credits):
     assert [ref["id"] for ref in params["images"]] == [MEDIA, ENTITY]
 
 
-@pytest.mark.parametrize("model", ["lite", "omni"])
-def test_video_ingredients_rejects_paid_submit_before_bridge(tmp_path, model):
+@pytest.mark.parametrize(("model", "pattern"), [("lite", "quote-only"), ("omni", "credit cap")])
+def test_video_ingredients_rejects_paid_submit_before_bridge(tmp_path, model, pattern):
     fake = FakeBridge()
     flow = EgoFlowProject(fake, state_dir=tmp_path / "state")
-    with pytest.raises(ValueError, match="quote-only"):
+    with pytest.raises(ValueError, match=pattern):
         flow.video_ingredients(PROJECT, "Pan left", tmp_path / "test.mp4", image_refs=[MEDIA], model=model)
     assert not fake.calls
+
+
+def test_video_omni_requires_sufficient_cap_and_forwards_quote_limits(tmp_path):
+    fake = FakeBridge()
+    fake.receipts["video_generate"] = {"status": "ok", "credits": 48, "media_id": MEDIA, "media_ids": [MEDIA, ENTITY]}
+    flow = EgoFlowProject(fake, state_dir=tmp_path / "state")
+    with pytest.raises(ValueError, match="48"):
+        flow.video_ingredients(
+            PROJECT, "Pan left", tmp_path / "test.mp4", image_refs=[MEDIA], model="omni", count=2, max_credits=47,
+        )
+    assert not fake.calls
+    flow.video_ingredients(
+        PROJECT, "Pan left", tmp_path / "test.mp4", image_refs=[MEDIA], model="omni", count=2, max_credits=48,
+    )
+    _, params, _ = fake.calls[0]
+    assert params["expected_credits"] == 48 and params["max_credits"] == 48 and params["count"] == 2
+
+
+def test_video_transform_forwards_history_and_credit_limits(tmp_path):
+    fake = FakeBridge()
+    fake.receipts["video_transform"] = {"status": "ok", "credits": 30, "media_id": ENTITY}
+    flow = EgoFlowProject(fake, state_dir=tmp_path / "state")
+    with pytest.raises(ValueError, match="30"):
+        flow.video_transform(PROJECT, MEDIA, "Continue panning", tmp_path / "ext.mp4", source_duration=8, extend_seconds=10)
+    key = "a" * 64
+    flow.video_transform(
+        PROJECT, MEDIA, "Continue panning", tmp_path / "ext.mp4", source_duration=8, extend_seconds=10,
+        max_credits=30, history_parent=ENTITY, history_key=key, quote_only=True,
+    )
+    script, params, _ = fake.calls[0]
+    assert script == "video_transform"
+    assert params["expected_credits"] == 30 and params["result_duration"] == 18
+    assert params["history_parent"] == ENTITY and params["history_key"] == key
 
 
 def test_video_ingredients_accepts_character_and_image_refs(tmp_path):
@@ -140,7 +173,21 @@ def test_js_journal_rejects_nonzero_quote_before_any_dispatch():
       } catch (error) {
         reason = error.message;
       }
-      if (clicked || !reason?.includes("explicit zero-credit quote")) throw Error("billed dispatch");
+      if (clicked || !reason?.includes("explicitly quote zero credits")) throw Error("billed dispatch");
+      let mismatch;
+      try {
+        await journaledSubmit({...params, expected_credits: 48, max_credits: 48}, page, {credits: 54}, async () => []);
+      } catch (error) {
+        mismatch = error.code;
+      }
+      if (clicked || mismatch !== "quote_mismatch") throw Error("mismatch dispatch");
+      let capped;
+      try {
+        await journaledSubmit({...params, expected_credits: 48, max_credits: 40}, page, {credits: 48}, async () => []);
+      } catch (error) {
+        capped = error.code;
+      }
+      if (clicked || capped !== "credit_cap") throw Error("over-cap dispatch");
     """
     subprocess.run(["node", "--input-type=module"], input=source, text=True, check=True)
 
